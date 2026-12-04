@@ -4,7 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Traffic Tracker Finland | Live Monolith</title>
-  <meta name="description" content="Real-time multi-modal traffic monitoring for Finland: Trains, HSL Metro/Tram, Road Maintenance, Maritime AIS vessels, and Aircraft.">
+  <meta name="description" content="Real-time multi-modal traffic monitoring for Finland: Trains, HSL Metro/Tram, Road Maintenance, Maritime AIS vessels, Aircraft & CCTV.">
+  <link rel="icon" type="image/png" sizes="32x32" href="./icon-32.png" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#0d1117" />
 
   <!-- Dependencies: Leaflet, Chart.js, Paho MQTT, Google Fonts -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -29,6 +34,7 @@
       --road-color: #ffa500;
       --marine-color: #00f2ff;
       --flight-color: #ffae00;
+      --cctv-color: #3fb950;
       --success: #3fb950;
       --danger: #f85149;
     }
@@ -132,6 +138,7 @@
     .mode-btn.active[data-mode="road"] { background: var(--road-color); color: #111; }
     .mode-btn.active[data-mode="marine"] { background: var(--marine-color); color: #111; }
     .mode-btn.active[data-mode="flight"] { background: var(--flight-color); color: #111; }
+    .mode-btn.active[data-mode="cctv"] { background: var(--cctv-color); color: #0d1117; }
     .mode-btn.active[data-mode="all"] { background: linear-gradient(90deg, #2f81f7, #00f2ff); color: #fff; }
 
     /* Header Actions */
@@ -491,20 +498,23 @@
     .marker-badge.bus { background: var(--bus-color); }
     .marker-badge.trunk { background: #ff6319; }
     .marker-badge.foli { background: #fdb913; color: #0d1117; border-color: #0d1117; }
+    .marker-badge.cctv { background: rgba(13, 17, 23, 0.92); color: #3fb950; border-color: #3fb950; font-size: 0.56rem; }
 
-    /* GPU-Accelerated Dimming & Highlighting for focused routes */
-    #map.dimmed-view .leaflet-marker-pane > *:not(.marker-highlighted),
+    /* GPU-Accelerated Dimming & Highlighting for focused routes (All Trackers) */
+    #map.dimmed-view .leaflet-marker-pane > *:not(.marker-highlighted):not(.route-endpoint),
     #map.dimmed-view .leaflet-overlay-pane path:not(.route-line) {
-      opacity: 0.18 !important;
+      opacity: 0.16 !important;
       filter: grayscale(85%) contrast(80%) !important;
       transition: opacity 0.25s ease, filter 0.25s ease !important;
     }
     .marker-highlighted {
       opacity: 1.0 !important;
-      filter: drop-shadow(0 0 10px rgba(0, 122, 201, 0.95)) !important;
-      transform: scale(1.18) !important;
+      filter: drop-shadow(0 0 10px rgba(0, 212, 255, 0.95)) !important;
       z-index: 1000 !important;
-      transition: transform 0.25s ease !important;
+    }
+    .marker-highlighted > * {
+      transform: scale(1.18);
+      transition: transform 0.25s ease;
     }
     .marker-highlighted .marker-badge.trunk {
       filter: drop-shadow(0 0 12px rgba(255, 99, 25, 0.95)) !important;
@@ -562,6 +572,116 @@
       display: none;
     }
     #marine-route-card.active { display: block; }
+
+    /* Upper-Right CCTV Weather Camera Card */
+    #cctv-card {
+      position: absolute;
+      top: 76px;
+      right: 1rem;
+      z-index: 1000;
+      width: 340px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(63, 185, 80, 0.5);
+      border-radius: 14px;
+      padding: 0.9rem 1rem;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.55);
+      display: none;
+    }
+    #cctv-card.active { display: block; }
+    #cctv-card.expanded {
+      top: 50%;
+      left: 50%;
+      right: auto;
+      transform: translate(-50%, -50%);
+      width: min(92vw, 960px);
+      max-height: 92vh;
+      overflow-y: auto;
+      z-index: 2000;
+      box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.72), 0 20px 60px rgba(0, 0, 0, 0.85);
+    }
+    .cctv-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #05080c;
+      border: 1px solid rgba(63, 185, 80, 0.4);
+      border-radius: 8px;
+      overflow: hidden;
+      margin: 0.55rem 0;
+      cursor: zoom-in;
+    }
+    #cctv-card.expanded .cctv-frame {
+      cursor: zoom-out;
+    }
+    .cctv-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cctv-tag {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(0, 0, 0, 0.78);
+      border: 1px solid rgba(63, 185, 80, 0.55);
+      color: #3fb950;
+      font-size: 0.66rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .cctv-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .cctv-preset-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.68rem;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .cctv-preset-btn:hover { border-color: var(--cctv-color); }
+    .cctv-preset-btn.active {
+      background: rgba(63, 185, 80, 0.22);
+      border-color: var(--cctv-color);
+      color: #3fb950;
+    }
+    .cctv-history-bar {
+      margin-top: 8px;
+      padding: 7px 8px;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .cctv-history-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .cctv-history-controls input[type="range"] {
+      flex: 1;
+      accent-color: var(--cctv-color);
+      cursor: pointer;
+    }
+    .cctv-history-status {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.66rem;
+      color: var(--text-muted);
+    }
     .mrc-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem; }
     .mrc-close { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1rem; padding: 0 4px; }
     .mrc-close:hover { color: #fff; }
@@ -653,6 +773,49 @@
     .harbour-dest-wrapper, .harbour-dest-pulse { pointer-events: none; }
     .leaflet-tooltip.harbour-label-orig, .leaflet-tooltip.harbour-label-dest { pointer-events: none; white-space: nowrap; }
 
+    /* About & User Guide Panel */
+    #about-panel {
+      display: none;
+      flex: 1;
+      overflow-y: auto;
+      padding: 0.85rem;
+      flex-direction: column;
+      gap: 0.7rem;
+    }
+    #about-panel.active { display: flex; }
+    .about-hero {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(0, 0, 0, 0.32);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.75rem;
+    }
+    .about-card {
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.7rem 0.8rem;
+      font-size: 0.76rem;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+    .about-card h4 {
+      margin: 0 0 0.4rem 0;
+      font-size: 0.78rem;
+      color: var(--text);
+      letter-spacing: 0.3px;
+    }
+    .guide-list {
+      margin: 0;
+      padding-left: 1.05rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.42rem;
+    }
+    .guide-list li b { color: var(--text); }
+
     /* Responsive Design */
     @media (max-width: 768px) {
       header {
@@ -683,8 +846,10 @@
     <!-- Top Header -->
     <header>
       <div class="brand">
-        <span>🇫🇮 Traffic Tracker</span>
+        <img src="./icon.svg" alt="Traffic Tracker Icon" style="width:28px; height:28px; border-radius:7px; display:block;" />
+        <span>Traffic Tracker</span>
         <span class="brand-badge">Finland</span>
+        <span class="brand-badge" style="background:rgba(255,255,255,0.06); color:var(--text-muted); border-color:var(--border);">v2.0.0</span>
       </div>
 
       <div class="mode-nav">
@@ -693,10 +858,12 @@
         <button class="mode-btn" data-mode="road" onclick="switchMode('road')">🚜 Road</button>
         <button class="mode-btn" data-mode="marine" onclick="switchMode('marine')">🚢 Marine</button>
         <button class="mode-btn" data-mode="flight" onclick="switchMode('flight')">✈️ Flight</button>
+        <button class="mode-btn" data-mode="cctv" onclick="switchMode('cctv')">📷 CCTV</button>
         <button class="mode-btn" data-mode="all" onclick="switchMode('all')">🌐 All</button>
       </div>
 
       <div class="header-actions">
+        <a href="gods_eye_index.html" style="text-decoration:none; font-size:0.78rem; font-weight:700; color:#00f2ff; background:rgba(0,242,255,0.12); border:1px solid rgba(0,242,255,0.38); padding:5px 10px; border-radius:8px; display:flex; align-items:center; gap:5px; white-space:nowrap;" title="Launch 3D God's Eye View Console">🌐 3D God's Eye</a>
         <div class="status-pill">
           <div class="pulse-dot"></div>
           <span id="header-status-text">Live</span>
@@ -730,7 +897,8 @@
 
       <div class="tabs">
         <div class="tab active" onclick="switchTab('list')">Live List</div>
-        <div class="tab" onclick="switchTab('stats')">Statistics & Charts</div>
+        <div class="tab" onclick="switchTab('stats')">Statistics</div>
+        <div class="tab" onclick="switchTab('about')">About</div>
       </div>
 
       <!-- Live List Panel -->
@@ -763,6 +931,39 @@
           </div>
         </div>
       </div>
+
+      <!-- About & User Guide Panel -->
+      <div id="about-panel">
+        <div class="about-hero">
+          <img src="./icon.svg" alt="Traffic Tracker" style="width:42px; height:42px; border-radius:10px;" />
+          <div>
+            <div style="font-weight:700; font-size:0.95rem; color:var(--text);">Traffic Tracker Finland <span class="brand-badge" style="margin-left:4px;">v2.0.0</span></div>
+            <div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">Real-time multi-modal traffic & CCTV monitor for Finland. Runs 100% in your browser.</div>
+          </div>
+        </div>
+
+        <div class="about-card">
+          <h4>🧭 Quick User Guide</h4>
+          <ul class="guide-list">
+            <li><b>Switch Modes:</b> Use the top tabs (<b>Rail, Bus, Road, Marine, Flight, CCTV, All</b>) to view specific traffic layers, or click <b>🌐 3D God's Eye</b> for the 3D satellite globe.</li>
+            <li><b>Inspect Any Vehicle:</b> Click a marker on the map or an item in the list to fade out other traffic and open its <b>upper-right info card</b>.</li>
+            <li><b>Route Lines:</b> A <b>solid glowing line</b> shows how far the vehicle has travelled from its departure point; a <b>dotted amber line</b> shows the remaining route to its destination and ETA. Click empty map space or <b>✕</b> to clear.</li>
+            <li><b>Live Buses & OnniBus:</b> City buses stream live GPS via HSL, Föli & Digitransit MQTT (including Korsisaari and Ingves & Svanbäck). <b>OnniBus</b> coaches are badged <b>SCHEDULED</b> and follow Finnish highway timetables.</li>
+            <li><b>CCTV & 24h Time-Lapse:</b> Click any green <b>CAM</b> marker to view the latest roadside photo (updated every ~10 min). Press <b>▶ Play</b> or drag the slider to replay the last <b>24 hours</b>, or click the image / <b>⤢</b> to enlarge it.</li>
+            <li><b>Search & Filter:</b> Type a train number, bus line, vessel name, callsign, or camera name in the search box, or toggle the filter chips.</li>
+          </ul>
+        </div>
+
+        <div class="about-card">
+          <h4>📡 Open Data Sources</h4>
+          <div>
+            <b>Digitraffic (Fintraffic):</b> Rail, Road Maintenance, Marine AIS & Weathercams (CC 4.0 BY)<br/>
+            <b>Transit:</b> HSL MQTT, Digitransit GTFS-RT MQTT, Föli SIRI<br/>
+            <b>Aviation:</b> OpenSky Network<br/>
+            <b>Base Map:</b> Esri Dark Gray Canvas & OpenStreetMap
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Selected Marine Route & ETA Card -->
@@ -776,12 +977,12 @@
       </div>
       <div class="mrc-ports">
         <div class="mrc-port-box">
-          <span class="mrc-port-label">⚓ Departure</span>
+          <span class="mrc-port-label" id="mrc-origin-label">📍 Departure</span>
           <span class="mrc-port-name" style="color:#3fb950;" id="mrc-origin">-</span>
         </div>
         <div style="color:var(--text-muted); font-size:1.1rem; font-weight:700;">→</div>
         <div class="mrc-port-box" style="text-align:right;">
-          <span class="mrc-port-label">🎯 Destination</span>
+          <span class="mrc-port-label" id="mrc-dest-label">🎯 Destination</span>
           <span class="mrc-port-name" style="color:#ffae00;" id="mrc-dest">-</span>
         </div>
       </div>
@@ -795,6 +996,42 @@
       </div>
     </div>
 
+    <!-- Selected Road Weather Camera (CCTV) Card -->
+    <div id="cctv-card">
+      <div class="mrc-header">
+        <div>
+          <div id="cctv-name" style="font-weight:700; color:var(--cctv-color); font-size:0.95rem;">📷 Camera</div>
+          <div id="cctv-sub" style="font-size:0.72rem; color:var(--text-muted);">-</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button id="cctv-expand-btn" class="mrc-close" onclick="toggleCctvExpand()" title="Expand / Shrink camera image" style="font-size:1.05rem;">⤢</button>
+          <button class="mrc-close" onclick="selectedVehicleId=null; resetDimming(); renderLiveList(getVisibleItems());" title="Close camera">✕</button>
+        </div>
+      </div>
+      <div class="cctv-frame" onclick="toggleCctvExpand()" title="Click image to expand / shrink">
+        <span class="cctv-tag" id="cctv-preset-tag">CAM 01</span>
+        <img id="cctv-img" src="" alt="Finnish Road Weather Camera" />
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.7rem; color:var(--text-muted); gap:6px;">
+        <span id="cctv-meta-time">Digitraffic Live Weathercam</span>
+        <button id="cctv-refresh-btn" class="cctv-preset-btn" onclick="refreshCctvImage()" style="padding:2px 7px; white-space:nowrap;">↻ Refresh</button>
+      </div>
+      <div class="cctv-history-bar" id="cctv-history-bar">
+        <div class="cctv-history-controls">
+          <button id="cctv-play-btn" class="cctv-preset-btn" onclick="toggleCctvPlayback()" title="Play/Pause 24h Time-Lapse" style="padding:3px 8px;">▶ Play</button>
+          <button class="cctv-preset-btn" onclick="stepCctvHistory(-1)" title="Previous 10m frame" style="padding:3px 6px;">⏮</button>
+          <input type="range" id="cctv-history-slider" min="0" max="0" value="0" oninput="seekCctvHistory(Number(this.value))" />
+          <button class="cctv-preset-btn" onclick="stepCctvHistory(1)" title="Next 10m frame" style="padding:3px 6px;">⏭</button>
+          <button id="cctv-live-btn" class="cctv-preset-btn active" onclick="jumpCctvLive()" title="Jump to latest frame" style="padding:3px 7px;">LIVE</button>
+        </div>
+        <div class="cctv-history-status">
+          <span id="cctv-history-info">Loading 24h history...</span>
+          <span id="cctv-history-counter">-/-</span>
+        </div>
+      </div>
+      <div class="cctv-presets" id="cctv-presets"></div>
+    </div>
+
     <!-- Fullscreen Map -->
     <div id="map"></div>
   </div>
@@ -804,6 +1041,7 @@
        1. INITIAL CONFIGURATION & CONSTANTS
        ========================================================================== */
     const CONFIG = {
+      version: '2.0.0',
       defaultCenter: [64.5, 26.0],
       defaultZoom: 6,
       historyMaxPoints: 40,
@@ -813,12 +1051,16 @@
         road: 60000,
         marine: 15000,
         flight: 25000,
+        cctv: 300000,
         cleanupHSL: 30000
       },
       trunkLines: ['20', '30', '40', '500', '510', '520', '530', '550', '560', '570', '600'],
       cityNames: {
         hsl: 'Helsinki (HSL)',
         foli: 'Turku (Föli)',
+        onnibus: 'OnniBus (Scheduled)',
+        korsisaari: 'Korsisaari (Commercial)',
+        ingvessvanback: 'Ingves & Svanbäck',
         tampere: 'Tampere (Nysse)',
         oulu: 'Oulu (OSL)',
         linkki: 'Jyväskylä (Linkki)',
@@ -875,7 +1117,8 @@
       road: new Set(['all']),
       marine: new Set(['Cargo', 'Commercial', 'Private', 'Other']),
       flight: new Set(['airborne', 'ground']),
-      all: new Set(['rail', 'bus', 'road', 'marine', 'flight'])
+      cctv: new Set(['all']),
+      all: new Set(['rail', 'bus', 'road', 'marine', 'flight', 'cctv'])
     };
 
     // Rolling time-series history
@@ -885,6 +1128,7 @@
       road: { times: [], counts: [] },
       marine: { times: [], counts: [] },
       flight: { times: [], counts: [] },
+      cctv: { times: [], counts: [] },
       all: { times: [], counts: [] }
     };
 
@@ -894,13 +1138,18 @@
     // Cached raw data
     const appState = {
       stations: {},
+      stationCoords: {},
       trainMetadata: {},
       railTrains: [],
       hslVehicles: {},
+      hslTrails: {},
       roadVehicles: [],
+      roadTrails: {},
       marineMetadata: {},
       marineVessels: [],
       flightPlanes: INITIAL_FLIGHTS.slice(),
+      flightTrails: {},
+      cctvStations: [],
       busVehicles: {}
     };
 
@@ -935,7 +1184,8 @@
       routeLayer: L.layerGroup().addTo(map),
       road: L.layerGroup(),
       marine: L.layerGroup(),
-      flight: L.layerGroup()
+      flight: L.layerGroup(),
+      cctv: L.layerGroup()
     };
 
     // Active marker dictionary: [id] -> L.Marker / L.CircleMarker
@@ -955,7 +1205,8 @@
       bus: {},
       road: {},
       marine: {},
-      flight: {}
+      flight: {},
+      cctv: {}
     };
 
     // Close popup & reset dimming on background click or popup close
@@ -1089,7 +1340,13 @@
         if (stRes.ok) {
           const stations = await stRes.json();
           appState.stations = {};
-          stations.forEach(s => { appState.stations[s.stationShortCode] = s.stationName; });
+          appState.stationCoords = {};
+          stations.forEach(s => {
+            appState.stations[s.stationShortCode] = s.stationName;
+            if (s.latitude && s.longitude) {
+              appState.stationCoords[s.stationShortCode] = { name: s.stationName, lat: s.latitude, lon: s.longitude };
+            }
+          });
         }
 
         // 2. Live Trains Metadata
@@ -1102,9 +1359,37 @@
             const rows = t.timeTableRows || [];
             const originCode = rows[0]?.stationShortCode;
             const destCode = rows[rows.length - 1]?.stationShortCode;
+            const origCoord = appState.stationCoords[originCode];
+            const destCoord = appState.stationCoords[destCode];
+            const stops = [];
+            const seenCodes = new Set();
+            rows.forEach(r => {
+              const sc = r.stationShortCode;
+              if (!sc || seenCodes.has(sc)) return;
+              const c = appState.stationCoords[sc];
+              if (c) {
+                seenCodes.add(sc);
+                stops.push([c.lat, c.lon]);
+              }
+            });
+            const lastRow = rows[rows.length - 1];
+            const rawEta = lastRow?.liveEstimateTime || lastRow?.scheduledTime || "";
+            let etaStr = "N/A";
+            if (rawEta) {
+              try {
+                const d = new Date(rawEta);
+                if (!isNaN(d)) etaStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              } catch (e) {}
+            }
             meta[tNum] = {
               origin: appState.stations[originCode] || originCode || "Unknown",
               destination: appState.stations[destCode] || destCode || "Unknown",
+              originLat: origCoord?.lat,
+              originLon: origCoord?.lon,
+              destLat: destCoord?.lat,
+              destLon: destCoord?.lon,
+              stops,
+              eta: etaStr,
               trainType: t.trainType || "",
               trainCategory: t.trainCategory || "Unknown",
               commuterLineID: t.commuterLineID || "",
@@ -1141,6 +1426,12 @@
             trainNumber: train.trainNumber,
             origin: meta.origin || "Unknown",
             destination: meta.destination || "Unknown",
+            originLat: meta.originLat,
+            originLon: meta.originLon,
+            destLat: meta.destLat,
+            destLon: meta.destLon,
+            stops: meta.stops || [],
+            eta: meta.eta || "N/A",
             trainType: meta.trainType || "Train",
             category: displayCat,
             speed: train.speed || 0,
@@ -1182,24 +1473,8 @@
             iconAnchor: [13, 13]
           });
 
-          const m = L.marker(pos, { icon })
-            .bindPopup(() => {
-              const cur = appState.railTrains.find(x => x.id === t.id) || t;
-              return `
-                <div class="popup-title">🚆 Train #${cur.trainNumber}</div>
-                <div class="popup-content-text">
-                  <b>${cur.origin} → ${cur.destination}</b><br/>
-                  Type: ${cur.trainType}<br/>
-                  Speed: <b>${cur.speed} km/h</b><br/>
-                  Operator: ${cur.operator}<br/>
-                  ${cur.commuterLineID ? 'Line: ' + cur.commuterLineID + '<br/>' : ''}
-                  Departure: ${cur.departureDate || 'N/A'}<br/>
-                  ${cur.timestamp ? 'Updated: ' + new Date(cur.timestamp).toLocaleTimeString() : ''}
-                </div>
-              `;
-            });
-
-          m.on('click', () => selectVehicle(t.id));
+          const m = L.marker(pos, { icon });
+          m.on('click', (ev) => { L.DomEvent.stopPropagation(ev); selectVehicle(t.id); });
           markers.rail[t.id] = m;
           layerGroups.rail.addLayer(m);
         } else {
@@ -1301,6 +1576,8 @@
               veh: vp.veh,
               line,
               route,
+              destination: headsign || 'Helsinki Region',
+              heading: vp.hdg || 0,
               speed,
               lat: vp.lat,
               lon: vp.long,
@@ -1308,6 +1585,16 @@
               timestamp: Date.now()
             };
 
+            if (!appState.hslTrails[id]) appState.hslTrails[id] = [[item.lat, item.lon]];
+            else {
+              const tr = appState.hslTrails[id];
+              const last = tr[tr.length - 1];
+              if (!last || Math.abs(last[0] - item.lat) > 0.0001 || Math.abs(last[1] - item.lon) > 0.0001) {
+                tr.push([item.lat, item.lon]);
+                if (tr.length > 40) tr.shift();
+              }
+            }
+            item.path = appState.hslTrails[id];
             appState.hslVehicles[id] = item;
 
             // Render marker
@@ -1320,18 +1607,8 @@
                 iconAnchor: [13, 13]
               });
 
-              const m = L.marker(pos, { icon })
-                .bindPopup(`
-                  <div class="popup-title">${mode === 'metro' ? '🚇' : '🚋'} ${route}</div>
-                  <div class="popup-content-text">
-                    Vehicle: #${vp.veh}<br/>
-                    Region: Helsinki (HSL)<br/>
-                    Speed: <b>${speed} km/h</b><br/>
-                    Delay: ${item.delay}
-                  </div>
-                `);
-
-              m.on('click', () => selectVehicle(id));
+              const m = L.marker(pos, { icon });
+              m.on('click', (ev) => { L.DomEvent.stopPropagation(ev); selectVehicle(id); });
               markers.hsl[id] = m;
               layerGroups.hsl.addLayer(m);
             } else {
@@ -1372,8 +1649,9 @@
               delete appState.hslVehicles[id];
             }
           });
-          // Cleanup stale buses
+          // Cleanup stale buses (keep scheduled OnniBus vehicles managed by their own engine)
           Object.keys(appState.busVehicles).forEach(id => {
+            if (appState.busVehicles[id].isScheduled) return;
             if (now - appState.busVehicles[id].timestamp > 45000) {
               if (markers.bus[id]) {
                 layerGroups.bus.removeLayer(markers.bus[id]);
@@ -1434,28 +1712,8 @@
           iconAnchor: [13, 13]
         });
 
-        // Lazy popup: only evaluated on click
-        const m = L.marker(pos, { icon })
-          .bindPopup(() => {
-            const cur = appState.busVehicles[b.id] || b;
-            return `
-              <div class="popup-title" style="color:${cur.isTrunk ? '#ff6319' : cur.region === 'foli' ? '#fdb913' : 'var(--bus-color)'}">
-                🚌 ${cur.route}
-              </div>
-              <div class="popup-content-text">
-                Region: <b>${cur.cityName || (cur.region === 'hsl' ? 'Helsinki (HSL)' : cur.region === 'foli' ? 'Turku (Föli)' : cur.region)}</b><br/>
-                Vehicle: #${cur.veh}<br/>
-                ${cur.speed ? `Speed: <b>${cur.speed} km/h</b><br/>` : ''}
-                Schedule: <b>${cur.delayStr}</b> (${cur.delay > 0 ? '+' : ''}${cur.delay}s)<br/>
-                ${cur.origin ? `From: ${cur.origin}<br/>` : ''}
-                ${cur.destination ? `To: ${cur.destination}<br/>` : ''}
-                Operator: ${cur.operator}<br/>
-                Updated: ${new Date(cur.timestamp).toLocaleTimeString()}
-              </div>
-            `;
-          });
-
-        m.on('click', () => selectVehicle(b.id));
+        const m = L.marker(pos, { icon });
+        m.on('click', (ev) => { L.DomEvent.stopPropagation(ev); selectVehicle(b.id); });
         markers.bus[b.id] = m;
         layerGroups.bus.addLayer(m);
       } else {
@@ -1514,6 +1772,165 @@
       }
     }
 
+    // --- B2b. ONNIBUS MEGA & FLEX SCHEDULE-INTERPOLATED ENGINE (Finland Highway Corridors) ---
+    const ONNIBUS_ROUTES = [
+      {
+        line: "M1", origin: "Helsinki (Kamppi)", destination: "Turku", durationMin: 130, intervalMin: 60, firstMin: 360, lastMin: 1410,
+        waypoints: [[60.1695,24.9331],[60.2055,24.6559],[60.2486,24.0653],[60.3833,23.1333],[60.4150,22.7100],[60.4518,22.2666]]
+      },
+      {
+        line: "M2", origin: "Helsinki (Kamppi)", destination: "Pori", durationMin: 205, intervalMin: 120, firstMin: 420, lastMin: 1320,
+        waypoints: [[60.1695,24.9331],[60.3510,24.4400],[60.5380,24.1980],[60.8140,23.6210],[61.1760,22.6990],[61.3150,22.1420],[61.4851,21.7974]]
+      },
+      {
+        line: "M3", origin: "Helsinki (Kamppi)", destination: "Vaasa", durationMin: 360, intervalMin: 120, firstMin: 390, lastMin: 1380,
+        waypoints: [[60.1695,24.9331],[60.6310,24.8590],[60.9959,24.4643],[61.4978,23.7610],[61.8000,23.1400],[62.0100,23.0250],[62.4900,22.7600],[62.7877,22.8400],[63.0951,21.6165]]
+      },
+      {
+        line: "M4", origin: "Helsinki (Kamppi)", destination: "Oulu", durationMin: 480, intervalMin: 150, firstMin: 330, lastMin: 1440,
+        waypoints: [[60.1695,24.9331],[60.4670,25.0920],[60.9827,25.6612],[61.2030,26.0320],[61.7100,25.6200],[62.2426,25.7473],[62.5500,25.7200],[63.0760,25.8600],[63.6800,25.9800],[63.9780,25.7600],[64.4500,25.5600],[65.0121,25.4651]]
+      },
+      {
+        line: "M4N", origin: "Oulu", destination: "Rovaniemi", durationMin: 165, intervalMin: 180, firstMin: 480, lastMin: 1320,
+        waypoints: [[65.0121,25.4651],[65.3240,25.3740],[65.7364,24.5637],[65.9800,24.9800],[66.2200,25.3500],[66.5039,25.7294]]
+      },
+      {
+        line: "M5", origin: "Helsinki (Kamppi)", destination: "Kuopio", durationMin: 315, intervalMin: 120, firstMin: 400, lastMin: 1350,
+        waypoints: [[60.1695,24.9331],[60.9827,25.6612],[61.2030,26.0320],[61.6886,27.2723],[62.0120,27.6400],[62.3150,27.8730],[62.6100,27.7600],[62.8924,27.6770]]
+      },
+      {
+        line: "M6", origin: "Helsinki (Kamppi)", destination: "Joensuu", durationMin: 355, intervalMin: 150, firstMin: 420, lastMin: 1320,
+        waypoints: [[60.1695,24.9331],[60.3932,25.6651],[60.8679,26.7042],[61.0587,28.1887],[61.1930,28.7760],[61.5500,29.5000],[62.0800,29.9500],[62.6010,29.7636]]
+      },
+      {
+        line: "M7", origin: "Helsinki (Kamppi)", destination: "Kotka", durationMin: 110, intervalMin: 90, firstMin: 420, lastMin: 1350,
+        waypoints: [[60.1695,24.9331],[60.3932,25.6651],[60.4566,26.2251],[60.4664,26.9458]]
+      },
+      {
+        line: "M8", origin: "Turku", destination: "Oulu", durationMin: 495, intervalMin: 180, firstMin: 450, lastMin: 1260,
+        waypoints: [[60.4518,22.2666],[60.8550,21.8400],[61.1272,21.5113],[61.4851,21.7974],[62.2740,21.3770],[62.6500,21.4200],[63.0951,21.6165],[63.6700,22.7000],[63.8385,23.1307],[64.2600,23.9500],[64.6840,24.4790],[65.0121,25.4651]]
+      },
+      {
+        line: "M9", origin: "Turku", destination: "Kuopio", durationMin: 375, intervalMin: 150, firstMin: 420, lastMin: 1290,
+        waypoints: [[60.4518,22.2666],[60.8500,23.0580],[61.4978,23.7610],[61.6900,24.5100],[61.8640,25.1900],[62.2426,25.7473],[62.6250,27.1220],[62.8924,27.6770]]
+      },
+      {
+        line: "F10", origin: "Turku", destination: "Lahti", durationMin: 195, intervalMin: 150, firstMin: 450, lastMin: 1290,
+        waypoints: [[60.4518,22.2666],[60.8140,23.6210],[60.9959,24.4643],[60.9827,25.6612]]
+      },
+      {
+        line: "F40", origin: "Oulu", destination: "Kuopio", durationMin: 245, intervalMin: 180, firstMin: 450, lastMin: 1260,
+        waypoints: [[65.0121,25.4651],[64.6800,26.6000],[64.2222,27.7278],[63.5592,27.1907],[62.8924,27.6770]]
+      }
+    ];
+
+    function samplePolylineAtFraction(pts, t) {
+      const clamped = Math.max(0, Math.min(1, t));
+      const cum = [0];
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) {
+        total += haversineKm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+        cum.push(total);
+      }
+      if (total <= 0) {
+        return { lat: pts[0][0], lon: pts[0][1], heading: 0, travelled: [pts[0]], remaining: [pts[0]], totalKm: 0 };
+      }
+      const target = clamped * total;
+      let segIdx = 0;
+      while (segIdx < cum.length - 2 && cum[segIdx + 1] < target) segIdx++;
+      const segLen = Math.max(1e-6, cum[segIdx + 1] - cum[segIdx]);
+      const localT = (target - cum[segIdx]) / segLen;
+      const p0 = pts[segIdx], p1 = pts[segIdx + 1];
+      const lat = p0[0] + (p1[0] - p0[0]) * localT;
+      const lon = p0[1] + (p1[1] - p0[1]) * localT;
+      const heading = Math.round(bearingDeg(p0[0], p0[1], p1[0], p1[1]));
+      const travelled = pts.slice(0, segIdx + 1).concat([[lat, lon]]);
+      const remaining = [[lat, lon]].concat(pts.slice(segIdx + 1));
+      return { lat, lon, heading, travelled, remaining, totalKm: total };
+    }
+
+    function updateOnniBusVehicles() {
+      const now = new Date();
+      // Minutes since local midnight (wraps smoothly over midnight for night-express coaches)
+      const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+      const activeIds = new Set();
+
+      ONNIBUS_ROUTES.forEach((rt, rIdx) => {
+        const smoothFwd = chaikinSmooth(rt.waypoints, 2);
+        const smoothRev = smoothFwd.slice().reverse();
+
+        [0, 1].forEach(dir => {
+          const pts = dir === 0 ? smoothFwd : smoothRev;
+          const origName = dir === 0 ? rt.origin : rt.destination;
+          const destName = dir === 0 ? rt.destination : rt.origin;
+          const dirOffset = dir === 0 ? 0 : Math.round(rt.intervalMin * 0.45);
+
+          // Check departures across yesterday late-night and today so coaches are active 24/7
+          for (let dep = rt.firstMin + dirOffset - 1440; dep <= rt.lastMin + 120; dep += rt.intervalMin) {
+            const elapsed = nowMin - dep;
+            if (elapsed >= 0 && elapsed <= rt.durationMin) {
+              const frac = elapsed / rt.durationMin;
+              const sample = samplePolylineAtFraction(pts, frac);
+              const depMod = ((dep % 1440) + 1440) % 1440;
+              const arrMod = ((dep + rt.durationMin) % 1440 + 1440) % 1440;
+              const fmtHHMM = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+              const id = `onnibus-${rt.line}-${dir}-${Math.round(depMod)}`;
+              activeIds.add(id);
+
+              const speedKmh = Math.round((sample.totalKm / (rt.durationMin / 60)) * (frac < 0.05 || frac > 0.95 ? 0.65 : 1.05));
+              const item = {
+                id,
+                type: 'bus',
+                region: 'onnibus',
+                cityName: 'OnniBus (Scheduled)',
+                isScheduled: true,
+                isTrunk: false,
+                line: rt.line,
+                color: '#e4002b',
+                veh: `${rt.line}-${dir === 0 ? 'N' : 'S'}${Math.floor(depMod / 60)}`,
+                operator: 'OnniBus MEGA/FLEX (Scheduled)',
+                route: `OnniBus ${rt.line}: ${origName} → ${destName}`,
+                origin: origName,
+                originLat: pts[0][0],
+                originLon: pts[0][1],
+                destination: destName,
+                destLat: pts[pts.length - 1][0],
+                destLon: pts[pts.length - 1][1],
+                eta: `${fmtHHMM(arrMod)} (Sched.)`,
+                departureStr: fmtHHMM(depMod),
+                speed: Math.min(98, Math.max(40, speedKmh)),
+                lat: sample.lat,
+                lon: sample.lon,
+                heading: sample.heading,
+                delay: 0,
+                delayStr: 'Scheduled',
+                path: sample.travelled,
+                remainingPath: sample.remaining,
+                timestamp: Date.now()
+              };
+
+              appState.busVehicles[id] = item;
+              queueBusMarkerUpdate(item);
+              if (selectedVehicleId === id) {
+                drawBusRoute(item);
+              }
+            }
+          }
+        });
+      });
+
+      // Remove completed OnniBus trips
+      Object.keys(appState.busVehicles).forEach(id => {
+        if (id.startsWith('onnibus-') && !activeIds.has(id)) {
+          if (markers.bus[id]) {
+            layerGroups.bus.removeLayer(markers.bus[id]);
+            delete markers.bus[id];
+          }
+          delete appState.busVehicles[id];
+        }
+      });
+    }
+
     // --- C. ROAD MAINTENANCE DATA ---
     async function fetchRoadData() {
       showLoader();
@@ -1530,13 +1947,25 @@
           if (geom?.type === "Point" && geom.coordinates?.length >= 2) {
             const rawTasks = props.tasks || [];
             const readableTasks = rawTasks.map(t => CONFIG.taskLabels[t] || t.replace(/_/g, ' '));
+            const rId = 'road-' + (props.id || Math.random());
+            const rLat = geom.coordinates[1], rLon = geom.coordinates[0];
+            if (!appState.roadTrails[rId]) appState.roadTrails[rId] = [[rLat, rLon]];
+            else {
+              const tr = appState.roadTrails[rId];
+              const last = tr[tr.length - 1];
+              if (!last || Math.abs(last[0] - rLat) > 0.0001 || Math.abs(last[1] - rLon) > 0.0001) {
+                tr.push([rLat, rLon]);
+                if (tr.length > 40) tr.shift();
+              }
+            }
             vehicles.push({
-              id: 'road-' + (props.id || Math.random()),
+              id: rId,
               type: 'road',
               vehicleId: props.id,
-              lat: geom.coordinates[1],
-              lon: geom.coordinates[0],
-              domain: props.domain || "general",
+              lat: rLat,
+              lon: rLon,
+              path: appState.roadTrails[rId],
+              domain: props.domain || "State Roads",
               source: props.source || "Unknown",
               tasks: readableTasks,
               primaryTask: readableTasks[0] || "Maintenance",
@@ -1587,22 +2016,8 @@
             iconAnchor: [12, 12]
           });
 
-          const m = L.marker(pos, { icon })
-            .bindPopup(() => {
-              const cur = appState.roadVehicles.find(x => x.id === v.id) || v;
-              return `
-                <div class="popup-title" style="color:var(--road-color)">🚜 Maintenance Vehicle</div>
-                <div class="popup-content-text">
-                  ID: ${cur.vehicleId}<br/>
-                  Domain: ${cur.domain}<br/>
-                  Tasks: <b>${(cur.tasks || []).join(', ') || 'Active'}</b><br/>
-                  Source: ${cur.source}<br/>
-                  ${cur.timestamp ? 'Time: ' + new Date(cur.timestamp).toLocaleTimeString() : ''}
-                </div>
-              `;
-            });
-
-          m.on('click', () => selectVehicle(v.id));
+          const m = L.marker(pos, { icon });
+          m.on('click', (ev) => { L.DomEvent.stopPropagation(ev); selectVehicle(v.id); });
           markers.road[v.id] = m;
           layerGroups.road.addLayer(m);
         } else {
@@ -2317,7 +2732,7 @@
       // 3. Departure Harbour ring (hollow & non-interactive)
       if (v.originLat !== undefined && v.originLon !== undefined) {
         const origIcon = L.divIcon({
-          className: "",
+          className: "route-endpoint",
           html: `<div class="harbour-orig-ring"></div>`,
           iconSize: [24, 24],
           iconAnchor: [12, 12]
@@ -2333,7 +2748,7 @@
       // 4. Highlighted Destination Harbour Marker + ETA
       if (v.destLat !== undefined && v.destLon !== undefined) {
         const destIcon = L.divIcon({
-          className: "",
+          className: "route-endpoint",
           html: `
             <div class="harbour-dest-wrapper">
               <div class="harbour-dest-pulse"></div>
@@ -2362,14 +2777,18 @@
         const isSelected = selectedVehicleId === v.id;
         if (isSelected) selectedVesselObj = v;
 
+        const isDimmed = Boolean(selectedVehicleId) && !isSelected;
+        const fillCol = isSelected ? "#00f2ff" : (isDimmed ? "#484f58" : (v.speed > 1 ? "#3fb950" : "#8b949e"));
+        const fillOp = isSelected ? 1 : (isDimmed ? 0.14 : 0.78);
+
         if (!markers.marine[v.id]) {
           const m = L.circleMarker(pos, {
             radius: isSelected ? 7 : 3.2,
-            fillColor: isSelected ? "#00f2ff" : (v.speed > 1 ? "#3fb950" : "#8b949e"),
+            fillColor: fillCol,
             color: isSelected ? "#ffffff" : "none",
             weight: 2.5,
             opacity: 1,
-            fillOpacity: isSelected ? 1 : 0.78,
+            fillOpacity: fillOp,
             bubblingMouseEvents: false
           });
 
@@ -2380,8 +2799,9 @@
           markers.marine[v.id].setLatLng(pos);
           markers.marine[v.id].setStyle({
             radius: isSelected ? 7 : 3.2,
-            fillColor: isSelected ? "#00f2ff" : (v.speed > 1 ? "#3fb950" : "#8b949e"),
-            color: isSelected ? "#ffffff" : "none"
+            fillColor: fillCol,
+            color: isSelected ? "#ffffff" : "none",
+            fillOpacity: fillOp
           });
           if (isSelected) markers.marine[v.id].bringToFront();
         }
@@ -2483,6 +2903,16 @@
       flights.forEach(f => {
         activeIds.add(f.id);
         const pos = [f.lat, f.lon];
+        if (!appState.flightTrails[f.icao24]) appState.flightTrails[f.icao24] = [[f.lat, f.lon]];
+        else {
+          const tr = appState.flightTrails[f.icao24];
+          const last = tr[tr.length - 1];
+          if (!last || Math.abs(last[0] - f.lat) > 0.001 || Math.abs(last[1] - f.lon) > 0.001) {
+            tr.push([f.lat, f.lon]);
+            if (tr.length > 60) tr.shift();
+          }
+        }
+        if (selectedVehicleId === f.id) drawFlightRoute(f);
 
         const svgPlane = `
           <div class="flight-marker-icon" style="transform: rotate(${f.heading}deg);">
@@ -2500,22 +2930,8 @@
             iconAnchor: [12, 12]
           });
 
-          const m = L.marker(pos, { icon })
-            .bindPopup(() => {
-              const cur = appState.flightPlanes.find(x => x.id === f.id) || f;
-              return `
-                <div class="popup-title" style="color:var(--flight-color)">✈️ Flight ${cur.callsign}</div>
-                <div class="popup-content-text">
-                  ICAO: <b>${cur.icao24.toUpperCase()}</b><br/>
-                  Country: ${cur.country}<br/>
-                  Altitude: <b>${cur.alt} m</b> (${cur.onGround ? 'On Ground' : 'Airborne'})<br/>
-                  Speed: <b>${cur.speed} km/h</b><br/>
-                  Heading: ${cur.heading}°
-                </div>
-              `;
-            });
-
-          m.on('click', () => selectVehicle(f.id));
+          const m = L.marker(pos, { icon });
+          m.on('click', (ev) => { L.DomEvent.stopPropagation(ev); selectVehicle(f.id); });
           markers.flight[f.id] = m;
           layerGroups.flight.addLayer(m);
         } else {
@@ -2536,6 +2952,339 @@
           delete markers.flight[id];
         }
       });
+    }
+
+    // --- F. FINNISH ROAD WEATHER CAMERAS (DIGITRAFFIC CCTV + 24H HISTORY TIME-LAPSE) ---
+    let currentCctvImgUrl = "";
+    let currentCctvStationId = "";
+    let currentCctvPresetId = "";
+    let currentCctvPresetLabel = "";
+    let cctvHistoryFrames = [];
+    let cctvHistoryIdx = 0;
+    let cctvPlayTimer = null;
+    const cctvHistoryCache = new Map();
+
+    function stopCctvPlayback() {
+      if (cctvPlayTimer) {
+        clearInterval(cctvPlayTimer);
+        cctvPlayTimer = null;
+      }
+      const playBtn = document.getElementById('cctv-play-btn');
+      if (playBtn) playBtn.textContent = '▶ Play';
+    }
+
+    function renderCctvHistoryFrame(idx) {
+      if (!cctvHistoryFrames.length) return;
+      const clamped = Math.max(0, Math.min(cctvHistoryFrames.length - 1, idx));
+      cctvHistoryIdx = clamped;
+      const frame = cctvHistoryFrames[clamped];
+      const isLatest = clamped === cctvHistoryFrames.length - 1;
+
+      const slider = document.getElementById('cctv-history-slider');
+      if (slider) {
+        slider.max = Math.max(0, cctvHistoryFrames.length - 1);
+        slider.value = clamped;
+      }
+
+      const d = frame.lastModified ? new Date(frame.lastModified) : null;
+      const timeStr = (d && !isNaN(d))
+        ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : 'Unknown time';
+      const hhmm = (d && !isNaN(d))
+        ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : '';
+
+      const imgEl = document.getElementById('cctv-img');
+      if (imgEl && frame.imageUrl) {
+        imgEl.src = frame.imageUrl;
+        imgEl.style.opacity = '1';
+      }
+
+      const tagEl = document.getElementById('cctv-preset-tag');
+      if (tagEl) {
+        tagEl.textContent = isLatest
+          ? `${currentCctvPresetLabel} • LIVE`
+          : `${currentCctvPresetLabel} • HISTORY ${hhmm}`;
+        tagEl.style.color = isLatest ? '#3fb950' : '#ffae00';
+        tagEl.style.borderColor = isLatest ? 'rgba(63, 185, 80, 0.55)' : 'rgba(255, 174, 0, 0.7)';
+      }
+
+      const infoEl = document.getElementById('cctv-history-info');
+      const cntEl = document.getElementById('cctv-history-counter');
+      const liveBtn = document.getElementById('cctv-live-btn');
+      if (infoEl) infoEl.textContent = isLatest ? `Latest: ${timeStr}` : `History: ${timeStr}`;
+      if (cntEl) cntEl.textContent = `${clamped + 1}/${cctvHistoryFrames.length}`;
+      if (liveBtn) liveBtn.classList.toggle('active', isLatest);
+    }
+
+    async function loadCctvHistory(stationId, presetId, forceReload = false) {
+      stopCctvPlayback();
+      const infoEl = document.getElementById('cctv-history-info');
+      const cntEl = document.getElementById('cctv-history-counter');
+      const slider = document.getElementById('cctv-history-slider');
+      if (infoEl) infoEl.textContent = 'Loading 24h history...';
+      if (cntEl) cntEl.textContent = '-/-';
+
+      try {
+        let histData = !forceReload ? cctvHistoryCache.get(stationId) : null;
+        if (!histData) {
+          const res = await fetch(`https://tie.digitraffic.fi/api/weathercam/v1/stations/${encodeURIComponent(stationId)}/history?_t=${Date.now()}`);
+          if (!res.ok) throw new Error('History HTTP ' + res.status);
+          histData = await res.json();
+          cctvHistoryCache.set(stationId, histData);
+        }
+        const presetObj = (histData.presets || []).find(p => p.id === presetId) || (histData.presets || [])[0];
+        const frames = (presetObj?.history || []).slice().sort((a, b) => new Date(a.lastModified) - new Date(b.lastModified));
+        cctvHistoryFrames = frames;
+
+        if (frames.length > 0) {
+          cctvHistoryIdx = frames.length - 1;
+          if (slider) {
+            slider.min = 0;
+            slider.max = frames.length - 1;
+            slider.value = cctvHistoryIdx;
+          }
+          renderCctvHistoryFrame(cctvHistoryIdx);
+        } else {
+          if (infoEl) infoEl.textContent = 'No 24h archive for this preset';
+          if (cntEl) cntEl.textContent = '0/0';
+        }
+      } catch (e) {
+        cctvHistoryFrames = [];
+        if (infoEl) infoEl.textContent = 'History unavailable';
+        if (cntEl) cntEl.textContent = '0/0';
+      }
+    }
+
+    function seekCctvHistory(idx) {
+      stopCctvPlayback();
+      renderCctvHistoryFrame(idx);
+    }
+
+    function stepCctvHistory(delta) {
+      stopCctvPlayback();
+      if (!cctvHistoryFrames.length) return;
+      renderCctvHistoryFrame(cctvHistoryIdx + delta);
+    }
+
+    function jumpCctvLive() {
+      stopCctvPlayback();
+      if (cctvHistoryFrames.length > 0) {
+        renderCctvHistoryFrame(cctvHistoryFrames.length - 1);
+      }
+      if (currentCctvImgUrl) {
+        loadCctvImageWithFeedback(currentCctvImgUrl, currentCctvStationId, currentCctvPresetId);
+      }
+    }
+
+    function toggleCctvPlayback() {
+      if (!cctvHistoryFrames.length) return;
+      if (cctvPlayTimer) {
+        stopCctvPlayback();
+        return;
+      }
+      // If currently at latest frame, start replay from 24 frames (4 hours) ago or beginning
+      if (cctvHistoryIdx >= cctvHistoryFrames.length - 1) {
+        cctvHistoryIdx = Math.max(0, cctvHistoryFrames.length - 36);
+      }
+      const playBtn = document.getElementById('cctv-play-btn');
+      if (playBtn) playBtn.textContent = '⏸ Pause';
+      cctvPlayTimer = setInterval(() => {
+        if (!cctvHistoryFrames.length) { stopCctvPlayback(); return; }
+        const next = cctvHistoryIdx + 1;
+        if (next >= cctvHistoryFrames.length) {
+          cctvHistoryIdx = Math.max(0, cctvHistoryFrames.length - 36);
+        } else {
+          cctvHistoryIdx = next;
+        }
+        renderCctvHistoryFrame(cctvHistoryIdx);
+      }, 420);
+    }
+
+    async function fetchCctvStationTime(stationId, presetId) {
+      const metaEl = document.getElementById('cctv-meta-time');
+      if (!metaEl || !stationId) return;
+      try {
+        const res = await fetch(`https://tie.digitraffic.fi/api/weathercam/v1/stations/${encodeURIComponent(stationId)}/data?_t=${Date.now()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const preset = (data.presets || []).find(p => p.id === presetId) || (data.presets || [])[0];
+        if (preset && preset.measuredTime) {
+          const d = new Date(preset.measuredTime);
+          const minsAgo = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+          const capStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          const chkStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          metaEl.textContent = `Captured ${capStr} (${minsAgo}m ago) • Checked ${chkStr}`;
+        }
+      } catch (e) {
+        metaEl.textContent = `Checked ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      }
+    }
+
+    function loadCctvImageWithFeedback(baseUrl, stationId, presetId) {
+      const imgEl = document.getElementById('cctv-img');
+      const btn = document.getElementById('cctv-refresh-btn');
+      if (!imgEl || !baseUrl) return;
+
+      imgEl.style.transition = 'opacity 0.2s ease';
+      imgEl.style.opacity = '0.35';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '↻ Updating...';
+      }
+
+      const freshUrl = `${baseUrl}?_t=${Date.now()}&r=${Math.random().toString(36).slice(2, 7)}`;
+      const loader = new Image();
+      loader.onload = () => {
+        imgEl.src = freshUrl;
+        imgEl.style.opacity = '1';
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '✓ Updated';
+          setTimeout(() => { if (btn.textContent === '✓ Updated') btn.textContent = '↻ Refresh Image'; }, 1500);
+        }
+      };
+      loader.onerror = () => {
+        imgEl.style.opacity = '1';
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '↻ Retry';
+        }
+      };
+      loader.src = freshUrl;
+      fetchCctvStationTime(stationId, presetId);
+    }
+
+    async function fetchCctvData() {
+      try {
+        const res = await fetch("https://tie.digitraffic.fi/api/weathercam/v1/stations");
+        if (!res.ok) return;
+        const json = await res.json();
+        const features = json.features || [];
+        const cams = [];
+        for (let i = 0; i < features.length; i++) {
+          const f = features[i];
+          const coords = f.geometry?.coordinates;
+          const props = f.properties || {};
+          if (!coords || coords.length < 2) continue;
+          const presets = (props.presets || []).map(p => ({
+            id: p.id,
+            presentationName: p.presentationName || p.id,
+            imageUrl: `https://weathercam.digitraffic.fi/${p.id}.jpg`
+          }));
+          if (presets.length === 0) continue;
+          cams.push({
+            id: 'cctv-' + props.id,
+            type: 'cctv',
+            stationId: props.id,
+            name: (props.names?.fi || props.names?.en || props.name || props.id).replace(/_/g, ' '),
+            lat: coords[1],
+            lon: coords[0],
+            presets
+          });
+        }
+        appState.cctvStations = cams;
+        updateCctvMarkers(cams);
+        recordHistory('cctv', cams.length);
+        if (currentMode === 'cctv' || currentMode === 'all') {
+          renderUI();
+        }
+      } catch (err) {
+        console.warn("CCTV fetch notice:", err);
+      }
+    }
+
+    function updateCctvMarkers(cams) {
+      const activeIds = new Set();
+      cams.forEach(c => {
+        activeIds.add(c.id);
+        const pos = [c.lat, c.lon];
+        if (!markers.cctv[c.id]) {
+          const icon = L.divIcon({
+            className: 'custom-div-icon',
+            html: `<div class="marker-badge cctv">CAM</div>`,
+            iconSize: [24, 24],
+            iconAnchor: [12, 12]
+          });
+          const m = L.marker(pos, { icon });
+          m.on('click', (ev) => { L.DomEvent.stopPropagation(ev); selectVehicle(c.id); });
+          markers.cctv[c.id] = m;
+          layerGroups.cctv.addLayer(m);
+        } else {
+          markers.cctv[c.id].setLatLng(pos);
+        }
+      });
+
+      Object.keys(markers.cctv).forEach(id => {
+        if (!activeIds.has(id)) {
+          layerGroups.cctv.removeLayer(markers.cctv[id]);
+          delete markers.cctv[id];
+        }
+      });
+    }
+
+    function openCctvCard(cam) {
+      updateVehicleRouteCard(null);
+      const card = document.getElementById('cctv-card');
+      if (!card || !cam) return;
+      card.classList.add('active');
+      currentCctvStationId = cam.stationId;
+      document.getElementById('cctv-name').textContent = `📷 ${cam.name}`;
+      document.getElementById('cctv-sub').textContent = `Station ${cam.stationId} • ${cam.lat.toFixed(3)}°N, ${cam.lon.toFixed(3)}°E`;
+
+      const presets = cam.presets || [];
+      if (presets[0]) {
+        currentCctvImgUrl = presets[0].imageUrl;
+        currentCctvPresetId = presets[0].id;
+        currentCctvPresetLabel = presets[0].presentationName || presets[0].id;
+        document.getElementById('cctv-preset-tag').textContent = `${currentCctvPresetLabel} • LIVE`;
+        loadCctvImageWithFeedback(currentCctvImgUrl, currentCctvStationId, currentCctvPresetId);
+        loadCctvHistory(currentCctvStationId, currentCctvPresetId);
+      }
+
+      const row = document.getElementById('cctv-presets');
+      row.innerHTML = presets.map((p, idx) => `
+        <button class="cctv-preset-btn ${idx === 0 ? 'active' : ''}" onclick="switchCctvPreset('${p.imageUrl}', '${p.id}', '${(p.presentationName || p.id).replace(/'/g, '')}', this)">
+          ${p.presentationName || ('CAM ' + (idx + 1))}
+        </button>
+      `).join('');
+    }
+
+    function switchCctvPreset(url, presetId, label, btnEl) {
+      currentCctvImgUrl = url;
+      currentCctvPresetId = presetId;
+      currentCctvPresetLabel = label;
+      document.getElementById('cctv-preset-tag').textContent = `${label} • LIVE`;
+      btnEl.parentElement.querySelectorAll('.cctv-preset-btn').forEach(b => b.classList.remove('active'));
+      btnEl.classList.add('active');
+      loadCctvImageWithFeedback(url, currentCctvStationId, presetId);
+      loadCctvHistory(currentCctvStationId, presetId);
+    }
+
+    function refreshCctvImage() {
+      if (!currentCctvImgUrl) return;
+      stopCctvPlayback();
+      loadCctvImageWithFeedback(currentCctvImgUrl, currentCctvStationId, currentCctvPresetId);
+      loadCctvHistory(currentCctvStationId, currentCctvPresetId, true);
+    }
+
+    function toggleCctvExpand() {
+      const card = document.getElementById('cctv-card');
+      const btn = document.getElementById('cctv-expand-btn');
+      if (!card) return;
+      const isExp = card.classList.toggle('expanded');
+      if (btn) btn.textContent = isExp ? '⤡' : '⤢';
+    }
+
+    function closeCctvCard() {
+      stopCctvPlayback();
+      const card = document.getElementById('cctv-card');
+      const btn = document.getElementById('cctv-expand-btn');
+      if (card) {
+        card.classList.remove('active');
+        card.classList.remove('expanded');
+      }
+      if (btn) btn.textContent = '⤢';
     }
 
     /* ==========================================================================
@@ -2585,6 +3334,7 @@
         if (!map.hasLayer(layerGroups.road)) map.addLayer(layerGroups.road);
         if (!map.hasLayer(layerGroups.marine)) map.addLayer(layerGroups.marine);
         if (!map.hasLayer(layerGroups.flight)) map.addLayer(layerGroups.flight);
+        if (!map.hasLayer(layerGroups.cctv)) map.addLayer(layerGroups.cctv);
       } else {
         if (mode === 'bus') {
           if (!map.hasLayer(layerGroups.bus)) map.addLayer(layerGroups.bus);
@@ -2619,6 +3369,12 @@
         } else {
           if (map.hasLayer(layerGroups.flight)) map.removeLayer(layerGroups.flight);
         }
+
+        if (mode === 'cctv') {
+          if (!map.hasLayer(layerGroups.cctv)) map.addLayer(layerGroups.cctv);
+        } else {
+          if (map.hasLayer(layerGroups.cctv)) map.removeLayer(layerGroups.cctv);
+        }
       }
 
       // Update accent color css var
@@ -2628,6 +3384,7 @@
         road: 'var(--road-color)',
         marine: 'var(--marine-color)',
         flight: 'var(--flight-color)',
+        cctv: 'var(--cctv-color)',
         all: '#00f2ff'
       };
       document.documentElement.style.setProperty('--accent', colors[mode] || 'var(--rail-color)');
@@ -2642,10 +3399,12 @@
     function switchTab(tab) {
       currentTab = tab;
       document.querySelectorAll('.tab').forEach((t, i) => {
-        t.classList.toggle('active', (tab === 'list' && i === 0) || (tab === 'stats' && i === 1));
+        t.classList.toggle('active', (tab === 'list' && i === 0) || (tab === 'stats' && i === 1) || (tab === 'about' && i === 2));
       });
       document.getElementById('list-panel').style.display = tab === 'list' ? 'flex' : 'none';
       document.getElementById('stats-panel').classList.toggle('active', tab === 'stats');
+      const aboutEl = document.getElementById('about-panel');
+      if (aboutEl) aboutEl.classList.toggle('active', tab === 'about');
 
       if (tab === 'stats') {
         renderStatistics();
@@ -2667,6 +3426,7 @@
       if (currentMode === 'bus') {
         const items = [
           { id: 'all', label: 'All Finland' },
+          { id: 'onnibus', label: '🔴 OnniBus (Sched.)' },
           { id: 'hsl', label: 'Helsinki (HSL)' },
           { id: 'tampere', label: 'Tampere (Nysse)' },
           { id: 'foli', label: 'Turku (Föli)' },
@@ -2674,6 +3434,8 @@
           { id: 'linkki', label: 'Jyväskylä (Linkki)' },
           { id: 'lahti', label: 'Lahti (LSL)' },
           { id: 'kuopio', label: 'Kuopio (Vilkku)' },
+          { id: 'korsisaari', label: 'Korsisaari' },
+          { id: 'ingvessvanback', label: 'Ingves & Svanbäck' },
           { id: 'trunk', label: '🟠 Trunk Lines' }
         ];
         items.forEach(item => {
@@ -2802,6 +3564,14 @@
         list = list.concat(flights);
       }
 
+      if (currentMode === 'cctv' || currentMode === 'all') {
+        const cams = appState.cctvStations.filter(c => {
+          if (query && !(`${c.name} ${c.stationId}`).toLowerCase().includes(query)) return false;
+          return true;
+        });
+        list = list.concat(cams);
+      }
+
       // Bubble selected vehicle to the very top so clicking on map instantly shows it in sidebar
       if (selectedVehicleId) {
         const selIdx = list.findIndex(i => i.id === selectedVehicleId);
@@ -2822,6 +3592,7 @@
         road: '🚜 Road Maintenance',
         marine: '🚢 Marine AIS Tracker',
         flight: '✈️ Flight Tracker',
+        cctv: '📷 Road Weather Cameras',
         all: '🌐 All Traffic Combined'
       };
       document.getElementById('sidebar-title').textContent = titles[currentMode] || 'Traffic Tracker';
@@ -2922,19 +3693,21 @@
         } else if (item.type === 'bus') {
           const regionBadge = item.cityName || (item.region === 'hsl' ? 'HSL Helsinki' : item.region === 'foli' ? 'Föli Turku' : (item.operator || item.region.toUpperCase()));
           const trunkBadge = item.isTrunk ? '<span class="badge-pill" style="background:rgba(255,99,25,0.2);color:#ff6319;font-weight:700;">Trunk Line</span>' : '';
+          const schedBadge = item.isScheduled ? '<span class="badge-pill" style="background:rgba(228,0,43,0.22);color:#ff4d6d;border:1px solid rgba(228,0,43,0.45);font-weight:700;">SCHEDULED</span>' : '';
           const titleColor = item.color || (item.isTrunk ? '#ff6319' : item.region === 'foli' ? '#fdb913' : 'var(--bus-color)');
           el.innerHTML = `
             <div class="vehicle-top">
               <div class="vehicle-title" style="color:${titleColor}">
                 🚌 ${item.route}
               </div>
-              <div class="vehicle-speed">${item.delayStr || (item.speed ? item.speed + ' km/h' : 'Normal')}</div>
+              <div class="vehicle-speed">${item.isScheduled ? (item.speed + ' km/h') : (item.delayStr || (item.speed ? item.speed + ' km/h' : 'Normal'))}</div>
             </div>
-            <div class="vehicle-sub">${regionBadge} • Vehicle #${item.veh}${item.speed ? ` • ${item.speed} km/h` : ''}</div>
+            <div class="vehicle-sub">${regionBadge} • Vehicle #${item.veh}${item.eta ? ` • ETA ${item.eta}` : (item.speed ? ` • ${item.speed} km/h` : '')}</div>
             <div class="vehicle-meta">
+              ${schedBadge}
               <span class="badge-pill" style="background:rgba(255,255,255,0.08);color:${item.color || '#fff'}">${regionBadge}</span>
               ${trunkBadge}
-              ${item.operator && item.operator !== regionBadge ? `<span class="badge-pill">${item.operator}</span>` : ''}
+              ${item.operator && item.operator !== regionBadge && !item.isScheduled ? `<span class="badge-pill">${item.operator}</span>` : ''}
             </div>
           `;
           if (selectedVehicleId === item.id) {
@@ -2983,6 +3756,17 @@
               <span class="badge-pill">${item.icao24.toUpperCase()}</span>
             </div>
           `;
+        } else if (item.type === 'cctv') {
+          el.innerHTML = `
+            <div class="vehicle-top">
+              <div class="vehicle-title" style="color:var(--cctv-color)">📷 ${item.name}</div>
+              <div class="vehicle-speed">${item.presets.length} cams</div>
+            </div>
+            <div class="vehicle-sub">Station ${item.stationId} • Digitraffic Weathercam</div>
+            <div class="vehicle-meta">
+              <span class="badge-pill" style="background:rgba(63,185,80,0.16);color:#3fb950;">LIVE FEED</span>
+            </div>
+          `;
         }
 
         el.onclick = () => selectVehicle(item.id, true);
@@ -3000,137 +3784,397 @@
     }
 
 
+    /* ==========================================================================
+       UNIFIED MARINE-STYLE ROUTE VISUALS FOR ALL TRACKERS
+       (Solid glowing travelled line + Dotted remaining line + Origin/Dest rings)
+       ========================================================================== */
+    const NORDIC_AIRPORTS = [
+      { code: "HEL", name: "Helsinki-Vantaa (HEL)", lat: 60.3172, lon: 24.9633 },
+      { code: "TKU", name: "Turku (TKU)", lat: 60.5141, lon: 22.2628 },
+      { code: "TMP", name: "Tampere-Pirkkala (TMP)", lat: 61.4141, lon: 23.6044 },
+      { code: "OUL", name: "Oulu (OUL)", lat: 64.9301, lon: 25.3546 },
+      { code: "RVN", name: "Rovaniemi (RVN)", lat: 66.5648, lon: 25.8304 },
+      { code: "KUO", name: "Kuopio (KUO)", lat: 63.0071, lon: 27.7978 },
+      { code: "VAA", name: "Vaasa (VAA)", lat: 63.0507, lon: 21.7622 },
+      { code: "JYV", name: "Jyväskylä (JYV)", lat: 62.3995, lon: 25.6783 },
+      { code: "KTT", name: "Kittilä (KTT)", lat: 67.7010, lon: 24.8468 },
+      { code: "IVL", name: "Ivalo (IVL)", lat: 68.6073, lon: 27.4053 },
+      { code: "MHQ", name: "Mariehamn (MHQ)", lat: 60.1222, lon: 19.8982 },
+      { code: "TLL", name: "Tallinn (TLL)", lat: 59.4133, lon: 24.8328 },
+      { code: "ARN", name: "Stockholm Arlanda (ARN)", lat: 59.6519, lon: 17.9186 },
+      { code: "OSL", name: "Oslo Gardermoen (OSL)", lat: 60.1939, lon: 11.1004 },
+      { code: "RIX", name: "Riga (RIX)", lat: 56.9236, lon: 23.9711 }
+    ];
+
+    function inferAirportAlongHeading(lat, lon, heading, reverse = false) {
+      const targetBrg = reverse ? (heading + 180) % 360 : heading;
+      let best = null, bestScore = Infinity;
+      NORDIC_AIRPORTS.forEach(ap => {
+        const d = haversineKm(lat, lon, ap.lat, ap.lon);
+        if (d < 8) return;
+        const b = bearingDeg(lat, lon, ap.lat, ap.lon);
+        const diff = angleDiffDeg(targetBrg, b);
+        if (diff > 55) return;
+        const score = d * (1 + (diff / 35) ** 2);
+        if (score < bestScore) { bestScore = score; best = ap; }
+      });
+      return best;
+    }
+
+    function splitPolylineAtPoint(pts, lat, lon) {
+      if (!pts || pts.length < 2) return { travelled: [[lat, lon]], remaining: [[lat, lon]] };
+      let bestIdx = 0, bestDist = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const d = haversineKm(lat, lon, pts[i][0], pts[i][1]);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      const travelled = pts.slice(0, bestIdx + 1).concat([[lat, lon]]);
+      const remaining = [[lat, lon]].concat(pts.slice(bestIdx));
+      return { travelled, remaining };
+    }
+
+    function updateVehicleRouteCard(cfg) {
+      const card = document.getElementById("marine-route-card");
+      if (!card) return;
+      if (!cfg) {
+        card.classList.remove("active");
+        return;
+      }
+      card.classList.add("active");
+      card.style.borderColor = cfg.accentColor || "rgba(0, 242, 255, 0.45)";
+      const nameEl = document.getElementById("mrc-name");
+      nameEl.style.color = cfg.accentColor || "var(--marine-color)";
+      nameEl.textContent = cfg.title || "";
+      document.getElementById("mrc-sub").textContent = cfg.subtitle || "";
+      document.getElementById("mrc-origin-label").textContent = cfg.originLabel || "📍 Departure";
+      document.getElementById("mrc-dest-label").textContent = cfg.destLabel || "🎯 Destination";
+      document.getElementById("mrc-origin").textContent = cfg.origin || "Origin";
+      document.getElementById("mrc-dest").textContent = cfg.destination || "Destination";
+      document.getElementById("mrc-eta").textContent = cfg.eta || "N/A";
+      document.getElementById("mrc-kinematics").textContent = cfg.kinematics || "-";
+    }
+
+    function renderUnifiedRouteOverlay(opts) {
+      const routeLayer = layerGroups.routeLayer;
+      if (!routeLayer) return;
+      routeLayer.clearLayers();
+      if (!opts) { updateVehicleRouteCard(null); return; }
+
+      const solidColor = opts.solidColor || "#00f2ff";
+      const dashedColor = opts.dashedColor || "#ffae00";
+
+      // 1. Travelled Path: Solid line + outer glow
+      if (opts.travelled && opts.travelled.length >= 2) {
+        routeLayer.addLayer(L.polyline(opts.travelled, {
+          color: solidColor, weight: 8, opacity: 0.25, lineCap: "round", lineJoin: "round", className: "route-line"
+        }));
+        routeLayer.addLayer(L.polyline(opts.travelled, {
+          color: solidColor, weight: 3.5, opacity: 0.95, lineCap: "round", lineJoin: "round", className: "route-line"
+        }));
+      }
+
+      // 2. Remaining Path to Destination: Dotted / Dashed line
+      if (opts.remaining && opts.remaining.length >= 2) {
+        routeLayer.addLayer(L.polyline(opts.remaining, {
+          color: dashedColor, weight: 2.5, opacity: 0.78, dashArray: "6, 8", interactive: false, className: "route-line"
+        }));
+      }
+
+      const origIsWest = (opts.originLon || 0) <= (opts.destLon || 0);
+
+      // 3. Green Hollow Origin Ring + Label
+      if (opts.originLat !== undefined && opts.originLon !== undefined) {
+        const origIcon = L.divIcon({ className: "route-endpoint", html: `<div class="harbour-orig-ring"></div>`, iconSize: [24, 24], iconAnchor: [12, 12] });
+        const origMarker = L.marker([opts.originLat, opts.originLon], { icon: origIcon, interactive: false, keyboard: false });
+        origMarker.bindTooltip(
+          `<span style="color:#3fb950;font-weight:700;">${opts.originEmoji || "📍"} ${opts.originName || "Origin"}</span>`,
+          { permanent: true, direction: origIsWest ? "left" : "right", offset: origIsWest ? [-16, 0] : [16, 0], className: "harbour-label-orig" }
+        );
+        routeLayer.addLayer(origMarker);
+      }
+
+      // 4. Amber Pulsing Destination Ring + ETA Label
+      if (opts.destLat !== undefined && opts.destLon !== undefined) {
+        const destIcon = L.divIcon({
+          className: "route-endpoint",
+          html: `<div class="harbour-dest-wrapper"><div class="harbour-dest-pulse"></div><div class="harbour-dest-ring"></div></div>`,
+          iconSize: [34, 34], iconAnchor: [17, 17]
+        });
+        const destMarker = L.marker([opts.destLat, opts.destLon], { icon: destIcon, interactive: false, keyboard: false });
+        const etaSuffix = opts.eta && opts.eta !== "N/A" ? ` <span style="color:#e6edf3;">• ETA: ${opts.eta}</span>` : "";
+        destMarker.bindTooltip(
+          `<span style="color:#ffae00;font-weight:700;">🎯 ${opts.destName || "Destination"}</span>${etaSuffix}`,
+          { permanent: true, direction: origIsWest ? "right" : "left", offset: origIsWest ? [20, 0] : [-20, 0], className: "harbour-label-dest" }
+        );
+        routeLayer.addLayer(destMarker);
+      }
+
+      if (opts.card) updateVehicleRouteCard(opts.card);
+    }
+
+    function drawRailRoute(t) {
+      if (!t) return;
+      let travelled, remaining;
+      if (t.stops && t.stops.length >= 2) {
+        const split = splitPolylineAtPoint(t.stops, t.lat, t.lon);
+        travelled = split.travelled;
+        remaining = split.remaining;
+      } else {
+        travelled = (t.originLat && t.originLon) ? [[t.originLat, t.originLon], [t.lat, t.lon]] : [[t.lat, t.lon]];
+        remaining = (t.destLat && t.destLon) ? [[t.lat, t.lon], [t.destLat, t.destLon]] : [[t.lat, t.lon]];
+      }
+      renderUnifiedRouteOverlay({
+        travelled, remaining,
+        originName: t.origin, originLat: t.originLat, originLon: t.originLon, originEmoji: "🚆",
+        destName: t.destination, destLat: t.destLat, destLon: t.destLon, eta: t.eta,
+        solidColor: "#2f81f7", dashedColor: "#ffae00",
+        card: {
+          title: `🚆 Train #${t.trainNumber} (${t.trainType})`,
+          subtitle: `Operator: ${t.operator}${t.commuterLineID ? ' • Line ' + t.commuterLineID : ''} • LIVE GPS`,
+          originLabel: "🚆 Origin Station", destLabel: "🎯 Destination",
+          origin: t.origin, destination: t.destination, eta: t.eta || "N/A",
+          kinematics: `${t.speed} km/h • Rail Track`,
+          accentColor: "#2f81f7"
+        }
+      });
+    }
+
+    function drawHslRoute(h) {
+      if (!h) return;
+      const trail = (h.path && h.path.length >= 2) ? h.path : [offsetLatLon(h.lat, h.lon, 1.2, ((h.heading || 0) + 180) % 360), [h.lat, h.lon]];
+      const destPt = offsetLatLon(h.lat, h.lon, 3.5, h.heading || 0);
+      renderUnifiedRouteOverlay({
+        travelled: trail, remaining: [[h.lat, h.lon], destPt],
+        originName: "Recent Track", originLat: trail[0][0], originLon: trail[0][1], originEmoji: h.mode === 'metro' ? "🚇" : "🚋",
+        destName: h.destination || "Helsinki", destLat: destPt[0], destLon: destPt[1], eta: "Live Transit",
+        solidColor: h.mode === 'metro' ? "#af52de" : "#3fb950", dashedColor: "#ffae00",
+        card: {
+          title: `${h.mode === 'metro' ? '🚇' : '🚋'} ${h.route}`,
+          subtitle: `Helsinki (HSL) • Vehicle #${h.veh} • LIVE GPS`,
+          originLabel: "📍 Origin", destLabel: "🎯 Headsign",
+          origin: "Helsinki Region", destination: h.destination || "Helsinki", eta: `Delay: ${h.delay}`,
+          kinematics: `${h.speed} km/h • ${h.heading || 0}°`,
+          accentColor: h.mode === 'metro' ? "#af52de" : "#3fb950"
+        }
+      });
+    }
+
+    function drawFlightRoute(f) {
+      if (!f) return;
+      const hdg = Number(f.heading) || 0;
+      const trail = appState.flightTrails[f.icao24] || [];
+      const origAp = inferAirportAlongHeading(f.lat, f.lon, hdg, true);
+      const destAp = inferAirportAlongHeading(f.lat, f.lon, hdg, false);
+
+      const origPt = origAp ? [origAp.lat, origAp.lon] : offsetLatLon(f.lat, f.lon, 90, (hdg + 180) % 360);
+      const destPt = destAp ? [destAp.lat, destAp.lon] : offsetLatLon(f.lat, f.lon, 130, hdg);
+      const travelled = trail.length >= 2 ? [origPt, ...trail] : [origPt, [f.lat, f.lon]];
+      const remaining = [[f.lat, f.lon], destPt];
+
+      let etaStr = f.onGround ? "On Ground" : "En Route";
+      if (!f.onGround && destAp && f.speed > 80) {
+        const mins = Math.round((haversineKm(f.lat, f.lon, destAp.lat, destAp.lon) / f.speed) * 60);
+        if (mins < 480) {
+          const arr = new Date(Date.now() + mins * 60000);
+          etaStr = `Est. ${arr.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (${mins}m)`;
+        }
+      }
+
+      renderUnifiedRouteOverlay({
+        travelled, remaining,
+        originName: origAp ? origAp.name : "Inbound Vector", originLat: origPt[0], originLon: origPt[1], originEmoji: "🛫",
+        destName: destAp ? destAp.name : `Heading ${hdg}°`, destLat: destPt[0], destLon: destPt[1], eta: etaStr,
+        solidColor: "#ffae00", dashedColor: "#00f2ff",
+        card: {
+          title: `✈️ Flight ${f.callsign}`,
+          subtitle: `ICAO: ${f.icao24.toUpperCase()} • ${f.country} • Alt ${f.alt} m`,
+          originLabel: "🛫 Inbound From", destLabel: "🛬 Projected To",
+          origin: origAp ? origAp.code : "Airspace", destination: destAp ? destAp.name : `HDG ${hdg}°`,
+          eta: etaStr, kinematics: `${f.speed} km/h • ${hdg}°`,
+          accentColor: "#ffae00"
+        }
+      });
+    }
+
+    function drawRoadRoute(r) {
+      if (!r) return;
+      const trail = (r.path && r.path.length >= 2) ? r.path : [offsetLatLon(r.lat, r.lon, 1.5, 220), [r.lat, r.lon]];
+      const brg = trail.length >= 2 ? bearingDeg(trail[trail.length - 2][0], trail[trail.length - 2][1], r.lat, r.lon) : 45;
+      const destPt = offsetLatLon(r.lat, r.lon, 4.0, brg);
+      renderUnifiedRouteOverlay({
+        travelled: trail, remaining: [[r.lat, r.lon], destPt],
+        originName: "Section Start", originLat: trail[0][0], originLon: trail[0][1], originEmoji: "🚜",
+        destName: "Active Corridor", destLat: destPt[0], destLon: destPt[1], eta: "In Progress",
+        solidColor: "#ffa500", dashedColor: "#ffae00",
+        card: {
+          title: `🚜 ${r.primaryTask}`,
+          subtitle: `Unit #${r.vehicleId} • ${r.domain} • ${r.source}`,
+          originLabel: "📍 Track Start", destLabel: "🎯 Maintenance Sector",
+          origin: "Patrol Origin", destination: r.domain || "State Road",
+          eta: "Active Patrol", kinematics: `${(r.tasks || []).join(', ') || 'Maintenance'}`,
+          accentColor: "#ffa500"
+        }
+      });
+    }
+
     async function drawBusRoute(b) {
       const routeLayer = layerGroups.routeLayer;
       if (!routeLayer) return;
       routeLayer.clearLayers();
       if (!b) return;
 
-      if (b.region === 'foli') {
-        const routeref = b.routeref;
-        if (!routeref) return;
+      const badgeColor = b.isScheduled ? '#e4002b' : (b.isTrunk ? '#ff6319' : b.region === 'foli' ? '#fdb913' : '#007ac9');
+      const liveTag = b.isScheduled ? 'SCHEDULED TIMETABLE' : 'LIVE GPS';
 
-        const cacheKey = `foli-${routeref}`;
+      // 1. OnniBus (already has exact solid travelled + dotted remaining highway paths!)
+      if (b.region === 'onnibus' && b.path && b.remainingPath) {
+        renderUnifiedRouteOverlay({
+          travelled: b.path, remaining: b.remainingPath,
+          originName: b.origin, originLat: b.originLat, originLon: b.originLon, originEmoji: "🚌",
+          destName: b.destination, destLat: b.destLat, destLon: b.destLon, eta: b.eta,
+          solidColor: "#e4002b", dashedColor: "#ffae00",
+          card: {
+            title: `🚌 OnniBus ${b.line}`,
+            subtitle: `${b.operator} • Dep ${b.departureStr || ''}`,
+            originLabel: "🚌 Departure", destLabel: "🎯 Destination",
+            origin: b.origin, destination: b.destination, eta: b.eta || "Scheduled",
+            kinematics: `${b.speed} km/h • ${b.heading}°`,
+            accentColor: "#e4002b"
+          }
+        });
+        return;
+      }
+
+      // 2. Föli (GTFS shape split into solid travelled + dotted remaining!)
+      if (b.region === 'foli' && b.routeref) {
+        const cacheKey = `foli-${b.routeref}`;
         let latlngs = routeShapesCache[cacheKey];
-
         if (!latlngs) {
           try {
-            const resTrips = await fetch(`https://data.foli.fi/gtfs/v0/trips/route/${routeref}`);
-            if (!resTrips.ok) return;
-            const trips = await resTrips.json();
-            const shapeId = trips[0]?.shape_id;
-            if (!shapeId) return;
-
-            const resShape = await fetch(`https://data.foli.fi/gtfs/shapes/${shapeId}`);
-            if (!resShape.ok) return;
-            const shape = await resShape.json();
-            latlngs = shape.map(pt => [pt.lat, pt.lon]);
-            routeShapesCache[cacheKey] = latlngs;
-          } catch (e) {
-            console.warn("Could not load Föli route shape:", e);
-            return;
-          }
+            const resTrips = await fetch(`https://data.foli.fi/gtfs/v0/trips/route/${b.routeref}`);
+            if (resTrips.ok) {
+              const trips = await resTrips.json();
+              const shapeId = trips[0]?.shape_id;
+              if (shapeId) {
+                const resShape = await fetch(`https://data.foli.fi/gtfs/shapes/${shapeId}`);
+                if (resShape.ok) {
+                  const shape = await resShape.json();
+                  latlngs = shape.map(pt => [pt.lat, pt.lon]);
+                  routeShapesCache[cacheKey] = latlngs;
+                }
+              }
+            }
+          } catch (e) {}
         }
-
-        if (latlngs && latlngs.length > 0) {
-          const glow = L.polyline(latlngs, {
-            color: '#ffffff',
-            weight: 7,
-            opacity: 0.35,
-            smoothFactor: 1
+        if (latlngs && latlngs.length >= 2) {
+          const split = splitPolylineAtPoint(latlngs, b.lat, b.lon);
+          renderUnifiedRouteOverlay({
+            travelled: split.travelled, remaining: split.remaining,
+            originName: b.origin || 'Origin', originLat: latlngs[0][0], originLon: latlngs[0][1], originEmoji: "🚌",
+            destName: b.destination || 'Destination', destLat: latlngs[latlngs.length - 1][0], destLon: latlngs[latlngs.length - 1][1], eta: b.delayStr,
+            solidColor: "#fdb913", dashedColor: "#ffae00",
+            card: {
+              title: `🚌 ${b.route}`,
+              subtitle: `Turku (Föli) • Vehicle #${b.veh} • LIVE GPS`,
+              originLabel: "🚌 Origin", destLabel: "🎯 Destination",
+              origin: b.origin || 'Turku', destination: b.destination || 'Destination', eta: b.delayStr || 'Live',
+              kinematics: `${b.speed || 0} km/h • Föli SIRI`,
+              accentColor: "#fdb913"
+            }
           });
-          const line = L.polyline(latlngs, {
-            color: '#fdb913',
-            weight: 4,
-            opacity: 0.9,
-            smoothFactor: 1
-          });
-
-          routeLayer.addLayer(glow);
-          routeLayer.addLayer(line);
-
-          // Add Start & End terminal pins
-          const startPt = latlngs[0];
-          const endPt = latlngs[latlngs.length - 1];
-          const startIcon = L.divIcon({
-            className: '',
-            html: `<div style="background:#3fb950;border-radius:50%;width:12px;height:12px;border:2px solid #fff;box-shadow:0 0 6px #000;"></div>`,
-            iconAnchor: [6, 6]
-          });
-          const endIcon = L.divIcon({
-            className: '',
-            html: `<div style="background:#f85149;border-radius:50%;width:12px;height:12px;border:2px solid #fff;box-shadow:0 0 6px #000;"></div>`,
-            iconAnchor: [6, 6]
-          });
-
-          routeLayer.addLayer(L.marker(startPt, { icon: startIcon }).bindPopup(`<b>Terminal:</b> ${b.origin || 'Origin'}`));
-          routeLayer.addLayer(L.marker(endPt, { icon: endIcon }).bindPopup(`<b>Terminal:</b> ${b.destination || 'Destination'}`));
+          return;
         }
-      } else if (b.region === 'hsl') {
+      }
+
+      // 3. HSL (with optional Digitransit GTFS shape) or Nationwide Digitransit / Korsisaari / IngvesSvanback
+      let shapePts = null;
+      if (b.region === 'hsl') {
         const key = localStorage.getItem('digitransit_key');
         const cacheKey = `hsl-${b.line}`;
-        let latlngs = routeShapesCache[cacheKey];
-
-        if (key && !latlngs) {
+        shapePts = routeShapesCache[cacheKey];
+        if (key && !shapePts) {
           try {
             const query = `{ routes(name: "${b.line}") { patterns { geometry { lat lon } } } }`;
             const res = await fetch("https://api.digitransit.fi/routing/v2/hsl/gtfs/v1", {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "digitransit-subscription-key": key
-              },
+              headers: { "Content-Type": "application/json", "digitransit-subscription-key": key },
               body: JSON.stringify({ query })
             });
             if (res.ok) {
               const json = await res.json();
               const patterns = json.data?.routes?.[0]?.patterns || [];
               if (patterns.length > 0) {
-                latlngs = patterns[0].geometry.map(pt => [pt.lat, pt.lon]);
-                routeShapesCache[cacheKey] = latlngs;
+                shapePts = patterns[0].geometry.map(pt => [pt.lat, pt.lon]);
+                routeShapesCache[cacheKey] = shapePts;
               }
             }
-          } catch (e) {
-            console.warn("Digitransit route query error:", e);
-          }
-        }
-
-        if (latlngs && latlngs.length > 0) {
-          const color = b.isTrunk ? '#ff6319' : 'var(--bus-color)';
-          const glow = L.polyline(latlngs, { color: '#ffffff', weight: 7, opacity: 0.35, smoothFactor: 1 });
-          const line = L.polyline(latlngs, { color, weight: 4, opacity: 0.9, smoothFactor: 1 });
-          routeLayer.addLayer(glow);
-          routeLayer.addLayer(line);
-        } else if (b.path && b.path.length > 1) {
-          const color = b.isTrunk ? '#ff6319' : 'var(--bus-color)';
-          const line = L.polyline(b.path, { color, weight: 4, opacity: 0.85, dashArray: '6, 6' });
-          routeLayer.addLayer(line);
+          } catch (e) {}
         }
       }
+
+      let travelled, remaining, origPt, destPt;
+      if (shapePts && shapePts.length >= 2) {
+        const split = splitPolylineAtPoint(shapePts, b.lat, b.lon);
+        travelled = split.travelled;
+        remaining = split.remaining;
+        origPt = shapePts[0];
+        destPt = shapePts[shapePts.length - 1];
+      } else {
+        const hdg = Number(b.heading) || 0;
+        travelled = (b.path && b.path.length >= 2) ? b.path : [offsetLatLon(b.lat, b.lon, 1.5, (hdg + 180) % 360), [b.lat, b.lon]];
+        destPt = offsetLatLon(b.lat, b.lon, 4.5, hdg);
+        remaining = [[b.lat, b.lon], destPt];
+        origPt = travelled[0];
+      }
+
+      renderUnifiedRouteOverlay({
+        travelled, remaining,
+        originName: b.origin || (b.cityName || 'Origin'), originLat: origPt[0], originLon: origPt[1], originEmoji: "🚌",
+        destName: b.destination || 'Destination', destLat: destPt[0], destLon: destPt[1], eta: b.delayStr || 'Live',
+        solidColor: badgeColor, dashedColor: "#ffae00",
+        card: {
+          title: `🚌 ${b.route}`,
+          subtitle: `${b.cityName || b.operator} • #${b.veh} • ${liveTag}`,
+          originLabel: "🚌 Origin", destLabel: "🎯 Destination",
+          origin: b.origin || b.cityName || 'Origin', destination: b.destination || 'Destination',
+          eta: b.delayStr || 'On time', kinematics: `${b.speed || 0} km/h • ${b.heading || 0}°`,
+          accentColor: badgeColor
+        }
+      });
     }
 
     let highlightedMarkerRefs = [];
 
-    function applyLineDimming(selectedLine) {
-      if (!selectedLine) return;
-      resetDimming();
-
-      // Enable GPU-accelerated CSS dimming on all other map elements
+    function applySelectionDimming(id, targetMarker, busLine = null) {
+      // Enable GPU-accelerated CSS dimming on all other map elements across ALL trackers
       document.getElementById('map').classList.add('dimmed-view');
 
-      // Only highlight the matching buses of this line
-      const busMarkers = markers.bus || {};
-      for (const bId in busMarkers) {
-        const b = appState.busVehicles[bId];
-        if (b && b.line === selectedLine) {
-          const m = busMarkers[bId];
-          m.setZIndexOffset(1000);
-          const iconEl = m.getElement ? m.getElement() : null;
-          if (iconEl) {
-            iconEl.classList.add('marker-highlighted');
-            highlightedMarkerRefs.push({ marker: m, el: iconEl });
+      if (busLine) {
+        const busMarkers = markers.bus || {};
+        for (const bId in busMarkers) {
+          const b = appState.busVehicles[bId];
+          if (b && b.line === busLine) {
+            const m = busMarkers[bId];
+            if (m.setZIndexOffset) m.setZIndexOffset(1000);
+            const iconEl = m.getElement ? m.getElement() : null;
+            if (iconEl) {
+              iconEl.classList.add('marker-highlighted');
+              highlightedMarkerRefs.push({ marker: m, el: iconEl });
+            }
           }
         }
+      } else if (targetMarker) {
+        if (targetMarker.setZIndexOffset) targetMarker.setZIndexOffset(1000);
+        const iconEl = targetMarker.getElement ? targetMarker.getElement() : null;
+        if (iconEl) {
+          iconEl.classList.add('marker-highlighted');
+          highlightedMarkerRefs.push({ marker: targetMarker, el: iconEl });
+        }
+      }
+
+      // Also dim/highlight Canvas-based Marine markers
+      if (appState.marineVessels.length > 0) {
+        updateMarineMarkers(appState.marineVessels);
       }
     }
 
@@ -3140,7 +4184,7 @@
       if (highlightedMarkerRefs.length > 0) {
         for (let i = 0; i < highlightedMarkerRefs.length; i++) {
           const ref = highlightedMarkerRefs[i];
-          ref.marker.setZIndexOffset(0);
+          if (ref.marker.setZIndexOffset) ref.marker.setZIndexOffset(0);
           if (ref.el) ref.el.classList.remove('marker-highlighted');
         }
         highlightedMarkerRefs = [];
@@ -3149,33 +4193,41 @@
       if (layerGroups.routeLayer) {
         layerGroups.routeLayer.clearLayers();
       }
-      updateMarineRouteCard(null);
+      updateVehicleRouteCard(null);
+      closeCctvCard();
+
+      // Restore full opacity for Marine canvas markers when nothing is selected
+      if (!selectedVehicleId && appState.marineVessels.length > 0) {
+        updateMarineMarkers(appState.marineVessels);
+      }
     }
     function selectVehicle(id, flyTo = false) {
+      resetDimming();
       selectedVehicleId = id;
 
       const selectedBus = appState.busVehicles[id];
       const selectedMarine = id && id.startsWith('marine-')
         ? appState.marineVessels.find(v => v.id === id)
         : null;
+      const selectedRail = id && id.startsWith('train-')
+        ? appState.railTrains.find(t => t.id === id)
+        : null;
+      const selectedHsl = appState.hslVehicles[id];
+      const selectedFlight = id && id.startsWith('flight-')
+        ? appState.flightPlanes.find(f => f.id === id)
+        : null;
+      const selectedRoad = id && id.startsWith('road-')
+        ? appState.roadVehicles.find(r => r.id === id)
+        : null;
+      const selectedCctv = id && id.startsWith('cctv-')
+        ? appState.cctvStations.find(c => c.id === id)
+        : null;
 
-      if (selectedBus) {
-        resetDimming();
-        drawBusRoute(selectedBus);
-        applyLineDimming(selectedBus.line);
-      } else if (selectedMarine) {
-        resetDimming();
-        drawMarineRoute(selectedMarine);
-        updateMarineMarkers(appState.marineVessels);
-      } else {
-        resetDimming();
-      }
-
-      // Find marker
+      // Find marker first so we can highlight it cleanly
       let targetMarker = null;
       let pos = null;
 
-      for (const group of ['rail', 'hsl', 'bus', 'road', 'marine', 'flight']) {
+      for (const group of ['rail', 'hsl', 'bus', 'road', 'marine', 'flight', 'cctv']) {
         if (markers[group][id]) {
           targetMarker = markers[group][id];
           pos = targetMarker.getLatLng();
@@ -3183,13 +4235,37 @@
         }
       }
 
+      if (selectedBus) {
+        drawBusRoute(selectedBus);
+        applySelectionDimming(id, targetMarker, selectedBus.line);
+      } else if (selectedMarine) {
+        drawMarineRoute(selectedMarine);
+        applySelectionDimming(id, targetMarker);
+      } else if (selectedRail) {
+        drawRailRoute(selectedRail);
+        applySelectionDimming(id, targetMarker);
+      } else if (selectedHsl) {
+        drawHslRoute(selectedHsl);
+        applySelectionDimming(id, targetMarker);
+      } else if (selectedFlight) {
+        drawFlightRoute(selectedFlight);
+        applySelectionDimming(id, targetMarker);
+      } else if (selectedRoad) {
+        drawRoadRoute(selectedRoad);
+        applySelectionDimming(id, targetMarker);
+      } else if (selectedCctv) {
+        openCctvCard(selectedCctv);
+        applySelectionDimming(id, targetMarker);
+      }
+
       if (targetMarker && pos) {
         if (flyTo) {
-          if (selectedMarine && selectedMarine.originLat !== undefined && selectedMarine.destLat !== undefined) {
+          const routeObj = selectedMarine || selectedRail || (selectedBus && selectedBus.originLat !== undefined ? selectedBus : null);
+          if (routeObj && routeObj.originLat !== undefined && routeObj.destLat !== undefined) {
             const bounds = L.latLngBounds([
-              [selectedMarine.lat, selectedMarine.lon],
-              [selectedMarine.originLat, selectedMarine.originLon],
-              [selectedMarine.destLat, selectedMarine.destLon]
+              [routeObj.lat, routeObj.lon],
+              [routeObj.originLat, routeObj.originLon],
+              [routeObj.destLat, routeObj.destLon]
             ]);
             map.flyToBounds(bounds, {
               paddingTopLeft: [370, 90],
@@ -3201,7 +4277,6 @@
             map.flyTo(pos, Math.max(map.getZoom(), 11), { duration: 1.2 });
           }
         }
-        if (!selectedMarine) setTimeout(() => targetMarker.openPopup(), flyTo ? 600 : 50);
       }
 
       renderLiveList(getVisibleItems());
@@ -3218,25 +4293,29 @@
         const foliCount = buses.filter(b => b.region === 'foli').length;
         const ouluCount = buses.filter(b => b.region === 'oulu').length;
         const jklCount = buses.filter(b => b.region === 'linkki').length;
-        const otherCount = total - (hslCount + tampereCount + foliCount + ouluCount + jklCount);
+        const onniCount = buses.filter(b => b.region === 'onnibus').length;
+        const commCount = buses.filter(b => b.region === 'korsisaari' || b.region === 'ingvessvanback').length;
+        const otherCount = total - (hslCount + tampereCount + foliCount + ouluCount + jklCount + onniCount + commCount);
         const trunkCount = buses.filter(b => b.isTrunk).length;
 
         document.getElementById('stat-main-title').textContent = 'Active Buses (Finland)';
         document.getElementById('stat-main-value').textContent = total;
-        document.getElementById('stat-sec1-title').textContent = 'Major Cities';
-        document.getElementById('stat-sec1-value').innerHTML = `18+`;
+        document.getElementById('stat-sec1-title').textContent = 'OnniBus (Sched.)';
+        document.getElementById('stat-sec1-value').innerHTML = `${onniCount}`;
         document.getElementById('stat-sec2-title').textContent = 'Trunk Lines';
         document.getElementById('stat-sec2-value').textContent = trunkCount;
 
         breakdownEl.innerHTML = `
+          <div><b style="color:#e4002b">🔴 OnniBus MEGA/FLEX (Scheduled):</b> ${onniCount}</div>
           <div><b>Helsinki (HSL):</b> ${hslCount}</div>
           <div><b>Tampere (Nysse):</b> ${tampereCount}</div>
           <div><b>Turku (Föli):</b> ${foliCount}</div>
           <div><b>Oulu (OSL):</b> ${ouluCount}</div>
           <div><b>Jyväskylä (Linkki):</b> ${jklCount}</div>
+          <div><b>Commercial (Korsisaari / Ingves):</b> ${commCount}</div>
           <div><b>Other Cities (Lahti, Kuopio, etc.):</b> ${Math.max(0, otherCount)}</div>
           <div style="margin-top:8px;font-size:0.72rem;color:var(--text-muted);border-top:1px solid var(--border);padding-top:6px;">
-            Nationwide real-time streaming via <b>Digitransit MQTT</b> & <b>HSL WebSocket</b> (Zero API Key required).
+            Live GPS via <b>Digitransit & HSL MQTT</b> + schedule-interpolated <b>OnniBus</b> highway corridors.
           </div>
         `;
       } else if (currentMode === 'rail') {
@@ -3327,27 +4406,46 @@
           <div><b>Airborne:</b> ${airborne}</div>
           <div><b>On Ground:</b> ${onGround}</div>
         `;
+      } else if (currentMode === 'cctv') {
+        const total = appState.cctvStations.length;
+        const totalPresets = appState.cctvStations.reduce((sum, c) => sum + (c.presets?.length || 0), 0);
+        document.getElementById('stat-main-title').textContent = 'Road Weather Camera Stations';
+        document.getElementById('stat-main-value').textContent = total;
+        document.getElementById('stat-sec1-title').textContent = 'Camera Angles';
+        document.getElementById('stat-sec1-value').textContent = totalPresets;
+        document.getElementById('stat-sec2-title').textContent = 'Feed Status';
+        document.getElementById('stat-sec2-value').textContent = 'LIVE';
+
+        breakdownEl.innerHTML = `
+          <div><b style="color:var(--cctv-color)">📷 Active Stations:</b> ${total}</div>
+          <div><b>Total Camera Presets:</b> ${totalPresets}</div>
+          <div style="margin-top:8px;font-size:0.72rem;color:var(--text-muted);border-top:1px solid var(--border);padding-top:6px;">
+            Live roadside imagery from <b>Fintraffic Digitraffic Weathercam API</b> (CC 4.0 BY).
+          </div>
+        `;
       } else if (currentMode === 'all') {
         const totalRail = appState.railTrains.length + Object.keys(appState.hslVehicles).length;
         const totalBus = Object.keys(appState.busVehicles).length;
         const totalRoad = appState.roadVehicles.length;
         const totalMarine = appState.marineVessels.length;
         const totalFlight = appState.flightPlanes.length;
-        const grandTotal = totalRail + totalBus + totalRoad + totalMarine + totalFlight;
+        const totalCctv = appState.cctvStations.length;
+        const grandTotal = totalRail + totalBus + totalRoad + totalMarine + totalFlight + totalCctv;
 
-        document.getElementById('stat-main-title').textContent = 'Grand Total Active Traffic';
+        document.getElementById('stat-main-title').textContent = 'Grand Total Active Signals';
         document.getElementById('stat-main-value').textContent = grandTotal;
-        document.getElementById('stat-sec1-title').textContent = 'Land Vehicles';
-        document.getElementById('stat-sec1-value').textContent = totalRail + totalRoad;
+        document.getElementById('stat-sec1-title').textContent = 'Land & CCTV';
+        document.getElementById('stat-sec1-value').textContent = totalRail + totalBus + totalRoad + totalCctv;
         document.getElementById('stat-sec2-title').textContent = 'Air & Sea';
         document.getElementById('stat-sec2-value').textContent = totalMarine + totalFlight;
 
         breakdownEl.innerHTML = `
           <div><b style="color:var(--rail-color)">🚆 Rail & Transit:</b> ${totalRail}</div>
-          <div><b style="color:var(--bus-color)">🚌 Buses (HSL & Föli):</b> ${totalBus}</div>
+          <div><b style="color:var(--bus-color)">🚌 Buses (HSL, Föli, OnniBus):</b> ${totalBus}</div>
           <div><b style="color:var(--road-color)">🚜 Road Maintenance:</b> ${totalRoad}</div>
           <div><b style="color:var(--marine-color)">🚢 Maritime AIS:</b> ${totalMarine}</div>
           <div><b style="color:var(--flight-color)">✈️ Air Traffic:</b> ${totalFlight}</div>
+          <div><b style="color:var(--cctv-color)">📷 Road Weather CCTV:</b> ${totalCctv}</div>
         `;
       }
 
@@ -3363,7 +4461,8 @@
       const roadCount = appState.roadVehicles.length;
       const marineCount = appState.marineVessels.length;
       const flightCount = appState.flightPlanes.length;
-      const allCount = railCount + busCount + roadCount + marineCount + flightCount;
+      const cctvCount = appState.cctvStations.length;
+      const allCount = railCount + busCount + roadCount + marineCount + flightCount + cctvCount;
 
       const pushMode = (m, cnt) => {
         const h = historyData[m];
@@ -3381,6 +4480,7 @@
       pushMode('road', roadCount);
       pushMode('marine', marineCount);
       pushMode('flight', flightCount);
+      pushMode('cctv', cctvCount);
       pushMode('all', allCount);
 
       if (currentTab === 'stats') {
@@ -3396,6 +4496,7 @@
         road: { border: '#ffa500', bg: 'rgba(255, 165, 0, 0.15)' },
         marine: { border: '#00f2ff', bg: 'rgba(0, 242, 255, 0.15)' },
         flight: { border: '#ffae00', bg: 'rgba(255, 174, 0, 0.15)' },
+        cctv: { border: '#3fb950', bg: 'rgba(63, 185, 80, 0.15)' },
         all: { border: '#00f2ff', bg: 'rgba(0, 242, 255, 0.15)' }
       };
 
@@ -3440,6 +4541,7 @@
       fetchRoadData();
       fetchMarineLocations();
       fetchFlightData();
+      fetchCctvData();
     }
 
     // Debounce helper for silky smooth input handling
@@ -3673,7 +4775,7 @@
           cleanSession: true,
           onSuccess: () => {
             console.log("Connected to Nationwide Digitransit MQTT stream successfully!");
-            // Subscribe to major Finnish cities
+            // Subscribe to major Finnish cities & commercial regional operators
             client.subscribe("/gtfsrt/vp/tampere/#");
             client.subscribe("/gtfsrt/vp/OULU/#");
             client.subscribe("/gtfsrt/vp/LINKKI/#");
@@ -3690,6 +4792,8 @@
             client.subscribe("/gtfsrt/vp/Mikkeli/#");
             client.subscribe("/gtfsrt/vp/Kajaani/#");
             client.subscribe("/gtfsrt/vp/Salo/#");
+            client.subscribe("/gtfsrt/vp/Korsisaari/#");
+            client.subscribe("/gtfsrt/vp/IngvesSvanback/#");
           },
           onFailure: (err) => {
             console.warn("Digitransit MQTT connect notice, retrying in 6s:", err);
@@ -3722,19 +4826,23 @@
         fetchFoliBuses(),
         fetchRoadData(),
         fetchMarineLocations(),
-        fetchFlightData()
+        fetchFlightData(),
+        fetchCctvData()
       ]);
 
-      // 3. Connect real-time HSL & Nationwide Digitransit MQTT streams
+      // 3. Connect real-time HSL & Nationwide Digitransit MQTT streams + OnniBus schedule engine
+      updateOnniBusVehicles();
       initHslMqtt();
       initDigitransitMqtt();
 
       // 4. Register Polling Timers
+      setInterval(updateOnniBusVehicles, 4000);
       setInterval(fetchRailLocations, CONFIG.intervals.rail);
       setInterval(fetchFoliBuses, CONFIG.intervals.bus);
       setInterval(fetchRoadData, CONFIG.intervals.road);
       setInterval(fetchMarineLocations, CONFIG.intervals.marine);
       setInterval(fetchFlightData, CONFIG.intervals.flight);
+      setInterval(fetchCctvData, CONFIG.intervals.cctv);
 
       // Synchronized unified history snapshot recorder (every 15 seconds)
       recordUnifiedSnapshot();

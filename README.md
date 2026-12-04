@@ -1,4 +1,4 @@
-# Traffic Tracker Hub
+# Traffic Tracker Hub `v2.0.0`
 
 Real-time traffic monitoring for Finland — tracking trains, road maintenance vehicles, maritime vessels, and aircraft. Built with Flask, Socket.IO, and Leaflet.js.
 
@@ -17,7 +17,9 @@ Each tracker provides a real-time map, live list, and statistics with time-serie
 
 ## 🚀 Standalone Monolith (GitHub Pages Deployment)
 
-The project includes a unified standalone monolith application in [`index.html`](index.html) that runs **100% client-side in the browser** without requiring Python or Flask.
+The project includes two unified standalone monolith applications that run **100% client-side in the browser** without requiring Python or Flask:
+- **[`gods_eye_index.html`](gods_eye_index.html)** — **3D God's Eye View Console** (CesiumJS 3D Globe, keyless satellite & 3D terrain, FLIR/NVG/CRT/Anime/Noir GLSL post-process shaders, Tactical Intelligence HUD, AI Detection Bounding Boxes, 1st-Person Cockpit/Bridge View, and live Finnish Road Weather CCTV cameras).
+- **[`index.html`](index.html)** — **Classic 2D Monolith** (Leaflet 2D dark canvas map with live Rail, Bus, Road, Marine, and Flight tracking).
 
 ### How to Deploy to GitHub Pages in 3 Clicks:
 1. Push this repository to your GitHub account:

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="45%" r="58%">
+      <stop offset="0%" stop-color="#0f2740"/>
+      <stop offset="60%" stop-color="#091522"/>
+      <stop offset="100%" stop-color="#050a11"/>
+    </radialGradient>
+    <linearGradient id="cyanBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00f2ff"/>
+      <stop offset="100%" stop-color="#2f81f7"/>
+    </linearGradient>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#00f2ff" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#00b8ff" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#00f2ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sweepGrad" x1="50%" y1="50%" x2="100%" y2="10%">
+      <stop offset="0%" stop-color="#00f2ff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#00f2ff" stop-opacity="0.42"/>
+    </linearGradient>
+    <filter id="glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Rounded App Tile Background -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)" stroke="url(#cyanBlue)" stroke-width="10"/>
+
+  <!-- Subtle Inner Frame -->
+  <rect x="34" y="34" width="444" height="444" rx="96" fill="none" stroke="#00f2ff" stroke-opacity="0.16" stroke-width="2"/>
+
+  <!-- Radar / Orbital Concentric Rings -->
+  <circle cx="256" cy="256" r="182" fill="none" stroke="#00f2ff" stroke-opacity="0.22" stroke-width="3"/>
+  <circle cx="256" cy="256" r="132" fill="none" stroke="#00f2ff" stroke-opacity="0.32" stroke-width="3" stroke-dasharray="10 8"/>
+  <circle cx="256" cy="256" r="78" fill="none" stroke="url(#cyanBlue)" stroke-opacity="0.65" stroke-width="4"/>
+
+  <!-- Radar Sweep Sector -->
+  <path d="M256,256 L256,74 A182,182 0 0,1 414,165 Z" fill="url(#sweepGrad)"/>
+  <line x1="256" y1="256" x2="414" y2="165" stroke="#00f2ff" stroke-width="4" stroke-linecap="round" filter="url(#glow)"/>
+
+  <!-- Precision Crosshairs -->
+  <line x1="256" y1="56" x2="256" y2="122" stroke="#00f2ff" stroke-opacity="0.6" stroke-width="4" stroke-linecap="round"/>
+  <line x1="256" y1="390" x2="256" y2="456" stroke="#00f2ff" stroke-opacity="0.6" stroke-width="4" stroke-linecap="round"/>
+  <line x1="56" y1="256" x2="122" y2="256" stroke="#00f2ff" stroke-opacity="0.6" stroke-width="4" stroke-linecap="round"/>
+  <line x1="390" y1="256" x2="456" y2="256" stroke="#00f2ff" stroke-opacity="0.6" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Stylized God's Eye / Orbital Aperture -->
+  <path d="M108,256 Q256,144 404,256 Q256,368 108,256 Z" fill="none" stroke="url(#cyanBlue)" stroke-width="10" filter="url(#glow)"/>
+
+  <!-- Glowing Center Iris -->
+  <circle cx="256" cy="256" r="54" fill="url(#coreGlow)"/>
+  <circle cx="256" cy="256" r="24" fill="#00f2ff" filter="url(#glow)"/>
+  <circle cx="256" cy="256" r="10" fill="#ffffff"/>
+
+  <!-- Multi-Modal Live Signal Blips (Flight Amber, Rail Blue, CCTV Green, OnniBus Red) -->
+  <circle cx="352" cy="174" r="12" fill="#ffae00" stroke="#071019" stroke-width="3" filter="url(#glow)"/>
+  <circle cx="164" cy="186" r="10" fill="#2f81f7" stroke="#071019" stroke-width="3"/>
+  <circle cx="338" cy="342" r="10" fill="#3fb950" stroke="#071019" stroke-width="3"/>
+  <circle cx="174" cy="336" r="9" fill="#e4002b" stroke="#071019" stroke-width="3"/>
+</svg>

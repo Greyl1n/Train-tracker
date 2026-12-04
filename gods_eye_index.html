@@ -1,0 +1,4555 @@
+<!DOCTYPE html>
+<html lang="en" data-scope-mask="off">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GOD'S EYE VIEW // FINLAND — Real-Time 3D OSINT & Traffic Console</title>
+  <meta name="description" content="God's Eye View 3D Geospatial Intelligence Console for Finland: Live 3D Globe, FLIR/NVG/CRT/Noir Sensor Modes, Tactical HUD, Cockpit View, Rail, Bus, Marine AIS, Road Maintenance, ADS-B Flights & Weather Cameras." />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icon-32.png" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#0a0a0f" />
+
+  <!-- CesiumJS 1.124 (3D Globe, Terrain, PostProcessStage GLSL Shaders) -->
+  <script>
+    window.CESIUM_BASE_URL = "https://cdn.jsdelivr.net/npm/cesium@1.124.0/Build/Cesium/";
+    (function() {
+      // 1. Fix Cesium 1.124 cross-origin TaskProcessor double-slash bug ("Workers//" -> 404 on CDN)
+      const _OrigBlob = window.Blob;
+      const _blobSourceMap = new WeakMap();
+      const _urlSourceMap = new Map();
+      window.Blob = function(parts, options) {
+        let fixedParts = parts;
+        if (Array.isArray(parts)) {
+          fixedParts = parts.map(p => typeof p === 'string' ? p.replace(/Workers\/\/+/g, 'Workers/') : p);
+        }
+        const blob = new _OrigBlob(fixedParts, options);
+        if (Array.isArray(fixedParts) && typeof fixedParts[0] === 'string') {
+          _blobSourceMap.set(blob, fixedParts[0]);
+        }
+        return blob;
+      };
+      window.Blob.prototype = _OrigBlob.prototype;
+
+      // 2. Make Cesium 3D Globe work even when opened directly via file:/// (double-clicking HTML)
+      // Chromium blocks blob:null/ Web Workers on file:// origins, which leaves only stars visible.
+      if (window.location.protocol === 'file:') {
+        const _origCreateObjUrl = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = function(obj) {
+          const u = _origCreateObjUrl(obj);
+          if (_blobSourceMap.has(obj)) _urlSourceMap.set(u, _blobSourceMap.get(obj));
+          return u;
+        };
+
+        const _origPostMessage = window.postMessage.bind(window);
+        let _activeWorker = null;
+        window.postMessage = function(msg, a2) {
+          if (_activeWorker && msg && typeof msg === 'object' && ('id' in msg || 'array' in msg)) {
+            const target = _activeWorker;
+            queueMicrotask(() => target._emit(msg));
+            return;
+          }
+          return _origPostMessage(msg, a2);
+        };
+
+        const _workerHandlers = new Map();
+        let _importQueue = Promise.resolve();
+        function loadWorkerHandler(workerUrl) {
+          if (_workerHandlers.has(workerUrl)) return Promise.resolve(_workerHandlers.get(workerUrl));
+          const job = _importQueue.then(async () => {
+            if (_workerHandlers.has(workerUrl)) return _workerHandlers.get(workerUrl);
+            window.onmessage = null;
+            await import(workerUrl);
+            const h = window.onmessage;
+            window.onmessage = null;
+            _workerHandlers.set(workerUrl, h);
+            return h;
+          });
+          _importQueue = job.catch(() => {});
+          return job;
+        }
+
+        const _OrigWorker = window.Worker;
+        window.Worker = function(url, opts) {
+          const src = _urlSourceMap.get(url) || '';
+          const m = src.match(/import\s+"([^"]+)"/);
+          if (!m) return new _OrigWorker(url, opts);
+          const workerUrl = m[1];
+          const listeners = new Set();
+          const inst = {
+            onmessage: null,
+            onerror: null,
+            addEventListener(type, fn) { if (type === 'message') listeners.add(fn); },
+            removeEventListener(type, fn) { if (type === 'message') listeners.delete(fn); },
+            _emit(data) {
+              const ev = { data };
+              if (typeof this.onmessage === 'function') this.onmessage(ev);
+              listeners.forEach(fn => fn(ev));
+            },
+            postMessage(data) {
+              loadWorkerHandler(workerUrl).then(async (handler) => {
+                if (!handler) return;
+                const prev = _activeWorker;
+                _activeWorker = inst;
+                try {
+                  await handler({ data });
+                } finally {
+                  _activeWorker = prev;
+                }
+              }).catch(err => console.warn('Cesium file:// worker notice:', err));
+            },
+            terminate() { listeners.clear(); }
+          };
+          return inst;
+        };
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.124.0/Build/Cesium/Widgets/widgets.css" />
+  <script src="https://cdn.jsdelivr.net/npm/cesium@1.124.0/Build/Cesium/Cesium.js"></script>
+  <script>
+    if (window.Cesium && Cesium.TaskProcessor) {
+      Cesium.TaskProcessor._defaultWorkerModulePrefix = "Workers";
+      Cesium.TaskProcessor._workerModulePrefix = "Workers";
+    }
+  </script>
+
+  <!-- Chart.js & Paho MQTT (Live HSL & Nationwide Digitransit Telemetry) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+
+  <!-- Fonts: JetBrains Mono, Inter & Material Symbols Outlined -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,400,0,0" rel="stylesheet" />
+
+  <style>
+    /* ═══════════════════════════════════════════════════════════════════════════
+       GOD'S EYE VIEW // FINLAND — DARK SCI-FI OSINT UI
+       Apple meets Blade Runner / KH-11 Reconnaissance Console
+       ═══════════════════════════════════════════════════════════════════════════ */
+    :root {
+      --bg-dark: #0a0a0f;
+      --glass-bg: rgba(9, 16, 24, 0.84);
+      --glass-bg-heavy: rgba(7, 12, 19, 0.94);
+      --glass-border: rgba(123, 189, 211, 0.25);
+      --glass-border-hover: rgba(0, 212, 255, 0.45);
+      --accent: #00d4ff;
+      --accent-dim: rgba(0, 212, 255, 0.15);
+      --accent-glow: rgba(0, 212, 255, 0.45);
+      --text-primary: #e8eaed;
+      --text-secondary: rgba(232, 234, 237, 0.62);
+      --text-dim: rgba(232, 234, 237, 0.36);
+      --menu-bg: #0f141d;
+      --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --panel-radius: 12px;
+      --btn-radius: 8px;
+      --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+      --transition-smooth: 300ms cubic-bezier(0.4, 0, 0.2, 1);
+
+      /* Layer Tactical Colors */
+      --rail-color: #2f81f7;
+      --bus-color: #00a8ff;
+      --road-color: #ffa500;
+      --marine-color: #00f2ff;
+      --flight-color: #ffae00;
+      --cctv-color: #3fb950;
+      --sat-color: #c084fc;
+      --success: #3fb950;
+      --danger: #ff4444;
+      --warn: #ffb800;
+
+      /* HUD Variables */
+      --hud-color: rgba(0, 255, 255, 0.72);
+      --hud-glow: rgba(0, 255, 255, 0.42);
+      --hud-border: rgba(0, 255, 255, 0.22);
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-dark);
+      font-family: var(--font-sans);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); }
+    ::-webkit-scrollbar-thumb { background: rgba(0, 212, 255, 0.38); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(0, 212, 255, 0.65); }
+
+    /* ── 1. CESIUM 3D GLOBE & DETECTION OVERLAY CANVAS ───────────────────────── */
+    #cesiumContainer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+    /* Hide noisy default Cesium widgets */
+    .cesium-viewer-toolbar,
+    .cesium-viewer-animationContainer,
+    .cesium-viewer-timelineContainer,
+    .cesium-viewer-fullscreenContainer,
+    .cesium-viewer-bottom {
+      display: none !important;
+    }
+
+    /* Circular Scope Mask (optional tactical keyhole lens) */
+    #scope-mask {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+      background: radial-gradient(
+        circle at 50% 50%,
+        transparent 0%,
+        transparent 38%,
+        rgba(0, 8, 14, 0.35) 43%,
+        rgba(0, 0, 0, 0.94) 52%,
+        #000000 100%
+      );
+    }
+    #scope-mask.active { opacity: 1; }
+    #scope-mask::after {
+      content: '';
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: min(84vw, 84vh);
+      height: min(84vw, 84vh);
+      border-radius: 50%;
+      border: 1px solid rgba(0, 212, 255, 0.25);
+      box-shadow: 0 0 40px rgba(0, 212, 255, 0.1) inset;
+    }
+
+    /* Screen-Space AI Detection Bounding Boxes & Telemetry Vectors */
+    #world-overlay-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    /* ── 2. TOP SCENE CHROME (TITLE BAR, GLOBE ACTIONS, ACTIVE STYLE) ────────── */
+    #title-bar {
+      position: fixed;
+      top: 18px;
+      left: 24px;
+      z-index: 120;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      pointer-events: auto;
+    }
+    .title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-logo-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      border: 1px solid rgba(0, 212, 255, 0.45);
+      background: rgba(6, 20, 30, 0.85);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(0, 212, 255, 0.22);
+      transition: all var(--transition-fast);
+    }
+    .brand-logo-btn:hover {
+      border-color: #fff;
+      transform: scale(1.05);
+      box-shadow: 0 0 24px rgba(0, 212, 255, 0.5);
+    }
+    #title-wordmark {
+      font-family: var(--font-mono);
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 3px;
+      color: #fff;
+      text-shadow: 0 0 16px rgba(0, 212, 255, 0.35);
+    }
+    .title-accent { color: var(--accent); }
+    .title-sub-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 2px;
+    }
+    .subtitle {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 2.2px;
+      color: var(--text-secondary);
+      background: rgba(0, 0, 0, 0.65);
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+    .fps-badge {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 1px;
+      color: var(--success);
+      background: rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(63, 185, 80, 0.3);
+      padding: 1px 6px;
+      border-radius: 3px;
+    }
+    .classic-link {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 1px;
+      color: var(--accent);
+      text-decoration: none;
+      background: rgba(0, 212, 255, 0.1);
+      border: 1px solid rgba(0, 212, 255, 0.3);
+      padding: 2px 7px;
+      border-radius: 4px;
+      transition: all var(--transition-fast);
+    }
+    .classic-link:hover {
+      background: rgba(0, 212, 255, 0.25);
+      color: #fff;
+    }
+
+    /* Top-Center Globe Action Pill Bar */
+    #globe-actions {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 120;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      border-radius: 10px;
+      backdrop-filter: blur(20px);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+    }
+    .globe-action-btn {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 1.1px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all var(--transition-fast);
+      text-transform: uppercase;
+    }
+    .globe-action-btn:hover {
+      border-color: var(--accent);
+      background: rgba(0, 212, 255, 0.12);
+      color: #fff;
+    }
+    .globe-action-btn.active {
+      background: rgba(0, 212, 255, 0.22);
+      border-color: var(--accent);
+      color: var(--accent);
+      box-shadow: 0 0 12px rgba(0, 212, 255, 0.25);
+    }
+    .globe-action-divider {
+      width: 1px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.12);
+      margin: 0 2px;
+    }
+
+    /* Top-Right Active Style Readout */
+    #style-indicator {
+      position: fixed;
+      top: 18px;
+      right: 24px;
+      z-index: 120;
+      text-align: right;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      pointer-events: none;
+    }
+    .indicator-label {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      letter-spacing: 2px;
+      color: var(--text-secondary);
+      background: rgba(0, 0, 0, 0.7);
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+    .indicator-value {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      color: var(--accent);
+      text-shadow: 0 0 10px var(--accent-glow);
+      background: rgba(0, 0, 0, 0.75);
+      padding: 2px 8px;
+      border-radius: 3px;
+      border-right: 2px solid var(--accent);
+    }
+
+    /* Orbit Indicator */
+    #orbit-indicator {
+      position: fixed;
+      top: 68px;
+      right: 24px;
+      z-index: 115;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 2px;
+      color: var(--accent);
+      text-shadow: 0 0 12px var(--accent-glow);
+      background: rgba(0, 0, 0, 0.65);
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(0, 212, 255, 0.3);
+      display: none;
+    }
+    #orbit-indicator.active { display: inline-block; }
+
+    /* ── 3. TACTICAL INTELLIGENCE HUD OVERLAY (#intel-hud) ───────────────────── */
+    #intel-hud {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+    #intel-hud.active {
+      opacity: 1;
+      visibility: visible;
+    }
+    #intel-hud * {
+      font-family: var(--font-mono);
+      color: var(--hud-color);
+      text-shadow: 0 0 5px var(--hud-glow);
+      text-transform: uppercase;
+      line-height: 1.5;
+    }
+    .hud-readout {
+      display: block;
+      width: max-content;
+      background: rgba(0, 0, 0, 0.68);
+      padding: 1px 6px;
+      border-radius: 2px;
+      margin-bottom: 2px;
+      white-space: nowrap;
+    }
+    .hud-corner {
+      position: absolute;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      padding: 4px;
+    }
+    .hud-top-left { top: 82px; left: 24px; }
+    .hud-top-right { top: 82px; right: 24px; }
+    .hud-bottom-left { bottom: 136px; left: 24px; }
+    .hud-bottom-right { bottom: 136px; right: 24px; }
+    .hud-bracket {
+      font-size: 22px;
+      line-height: 1;
+      opacity: 0.7;
+    }
+    .hud-content {
+      font-size: 11px;
+      letter-spacing: 1.8px;
+    }
+    .hud-classification {
+      font-size: 10px;
+      letter-spacing: 2.4px;
+      font-weight: 600;
+      color: #00f2ff;
+    }
+    .hud-system { font-size: 11px; opacity: 0.82; }
+    .hud-mode {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 3.5px;
+      margin-top: 2px;
+    }
+    .hud-summary-label {
+      font-size: 8px;
+      letter-spacing: 1.8px;
+      opacity: 0.6;
+      margin-top: 4px;
+    }
+    .hud-summary {
+      font-size: 10px;
+      letter-spacing: 1.2px;
+      opacity: 0.92;
+    }
+    #hud-rec-dot {
+      color: #ff3333 !important;
+      text-shadow: 0 0 8px rgba(255, 51, 51, 0.9) !important;
+      font-size: 13px;
+      vertical-align: middle;
+      animation: rec-blink 1.2s infinite;
+    }
+    @keyframes rec-blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.15; }
+    }
+    .hud-edge {
+      position: absolute;
+      font-size: 9px;
+      letter-spacing: 1.6px;
+      opacity: 0.75;
+    }
+    .hud-left-edge {
+      left: 18px;
+      top: 50%;
+      transform: translateY(-50%) rotate(-90deg);
+      transform-origin: left center;
+      display: flex;
+      gap: 18px;
+    }
+    .hud-right-edge {
+      right: 18px;
+      top: 50%;
+      transform: translateY(-50%) rotate(90deg);
+      transform-origin: right center;
+      display: flex;
+      gap: 18px;
+    }
+    #cockpit-entry-readout {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+      padding: 5px 10px;
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      background: rgba(2, 16, 26, 0.88);
+      color: #fff !important;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 1.5px;
+      pointer-events: auto;
+      cursor: pointer;
+      box-shadow: 0 0 15px rgba(0, 212, 255, 0.25);
+      transition: all var(--transition-fast);
+    }
+    #cockpit-entry-readout:hover {
+      background: rgba(0, 212, 255, 0.28);
+      transform: translateY(-1px);
+    }
+    #cockpit-entry-readout[hidden] { display: none; }
+
+    /* Center Crosshair Reticle in Tactical HUD */
+    .hud-center-reticle {
+      position: absolute;
+      top: 50%; left: 50%;
+      width: 44px; height: 44px;
+      transform: translate(-50%, -50%);
+      opacity: 0.38;
+      pointer-events: none;
+    }
+    .hud-center-reticle::before,
+    .hud-center-reticle::after {
+      content: '';
+      position: absolute;
+      background: var(--hud-color);
+    }
+    .hud-center-reticle::before {
+      top: 50%; left: 0; right: 0; height: 1px;
+    }
+    .hud-center-reticle::after {
+      left: 50%; top: 0; bottom: 0; width: 1px;
+    }
+
+    /* ── 4. LEFT SIDEBAR: SENSOR & SHADER TUNING + TELEMETRY DRAWER ──────────── */
+    #left-drawer {
+      position: fixed;
+      top: 76px;
+      left: 24px;
+      bottom: 118px;
+      width: 340px;
+      z-index: 130;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
+      transition: transform var(--transition-smooth), opacity var(--transition-smooth);
+    }
+    #left-drawer.collapsed {
+      transform: translateX(-375px);
+      opacity: 0;
+    }
+    .glass-panel {
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      border-radius: var(--panel-radius);
+      backdrop-filter: blur(24px) saturate(1.3);
+      -webkit-backdrop-filter: blur(24px) saturate(1.3);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-header-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(0, 0, 0, 0.25);
+    }
+    .panel-header-title {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1.8px;
+      color: var(--accent);
+      text-transform: uppercase;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .panel-badge {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(0, 212, 255, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(0, 212, 255, 0.3);
+    }
+
+    /* Layer Filter Matrix Inside Left Drawer */
+    .layer-matrix {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .layer-btn {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: var(--text-secondary);
+      border-radius: 7px;
+      padding: 6px 4px;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      transition: all var(--transition-fast);
+    }
+    .layer-btn:hover {
+      border-color: rgba(255, 255, 255, 0.28);
+      color: #fff;
+    }
+    .layer-btn.active {
+      background: rgba(0, 212, 255, 0.16);
+      border-color: var(--accent);
+      color: #fff;
+      box-shadow: 0 0 10px rgba(0, 212, 255, 0.18);
+    }
+    .layer-btn .l-count {
+      font-size: 8px;
+      opacity: 0.75;
+    }
+
+    /* Search & Sub-filters */
+    .drawer-controls {
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .search-input {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 7px;
+      padding: 7px 10px;
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 8px rgba(0, 212, 255, 0.25);
+    }
+    .drawer-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      background: rgba(0, 0, 0, 0.35);
+      padding: 3px;
+      border-radius: 7px;
+    }
+    .drawer-tab {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.8px;
+      padding: 5px;
+      border-radius: 5px;
+      cursor: pointer;
+      text-transform: uppercase;
+    }
+    .drawer-tab.active {
+      background: rgba(0, 212, 255, 0.2);
+      color: var(--accent);
+      border: 1px solid rgba(0, 212, 255, 0.35);
+    }
+
+    /* Live Entity Feed List */
+    #entity-list-panel {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .entity-item {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 8px;
+      padding: 8px 10px;
+      cursor: pointer;
+      transition: all var(--transition-fast);
+    }
+    .entity-item:hover {
+      background: rgba(0, 212, 255, 0.08);
+      border-color: rgba(0, 212, 255, 0.3);
+      transform: translateX(2px);
+    }
+    .entity-item.active {
+      background: rgba(0, 212, 255, 0.16);
+      border-color: var(--accent);
+      box-shadow: 0 0 14px rgba(0, 212, 255, 0.2);
+    }
+    .entity-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .entity-sub {
+      font-size: 10px;
+      color: var(--text-secondary);
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .entity-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 5px;
+    }
+    .meta-tag {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-secondary);
+    }
+
+    /* Sensor & Post-Processing Tuning Panel */
+    #optics-panel {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .optics-group {
+      background: rgba(0, 0, 0, 0.3);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 8px;
+      padding: 9px 10px;
+    }
+    .optics-group-title {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 1.4px;
+      color: var(--accent);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      display: flex;
+      justify-content: space-between;
+    }
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-bottom: 7px;
+    }
+    .slider-row:last-child { margin-bottom: 0; }
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      color: var(--text-secondary);
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 4px;
+      cursor: pointer;
+    }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 4px 0;
+    }
+
+    /* Statistics & Telemetry Charts Panel */
+    #stats-panel {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .stat-card {
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+    .stat-label {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      letter-spacing: 1.4px;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+    }
+    .stat-big {
+      font-family: var(--font-mono);
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--accent);
+      margin-top: 2px;
+    }
+    .stat-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    /* ── 5. RIGHT INSPECTOR CARDS (LOCKED TARGET, CCTV FEED, CONTACTS) ───────── */
+    #right-stack {
+      position: fixed;
+      top: 145px;
+      right: 24px;
+      width: 340px;
+      z-index: 130;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
+    }
+    #target-card, #cctv-card {
+      display: none;
+      padding: 12px 14px;
+    }
+    #target-card.active, #cctv-card.active {
+      display: flex;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .card-close-btn {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .card-close-btn:hover { color: #fff; }
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: rgba(0, 0, 0, 0.38);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 8px;
+    }
+    .t-cell-label {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      color: var(--text-secondary);
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .t-cell-val {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      margin-top: 1px;
+    }
+    .target-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .tactical-btn {
+      flex: 1;
+      background: rgba(0, 212, 255, 0.16);
+      border: 1px solid rgba(0, 212, 255, 0.45);
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: all var(--transition-fast);
+      text-transform: uppercase;
+    }
+    .tactical-btn:hover {
+      background: rgba(0, 212, 255, 0.3);
+      border-color: #fff;
+    }
+    .tactical-btn.primary {
+      background: linear-gradient(90deg, rgba(0, 212, 255, 0.3), rgba(47, 129, 247, 0.3));
+      border-color: var(--accent);
+      box-shadow: 0 0 15px rgba(0, 212, 255, 0.25);
+    }
+
+    /* Nearby Contacts Mini-Roster */
+    .contacts-list {
+      max-height: 120px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 6px;
+    }
+    .contact-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      padding: 4px 7px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.04);
+      cursor: pointer;
+    }
+    .contact-row:hover {
+      background: rgba(0, 212, 255, 0.15);
+      color: var(--accent);
+    }
+
+    /* CCTV Weather Camera Image Box */
+    #cctv-card.expanded {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: min(92vw, 960px);
+      max-height: 92vh;
+      overflow-y: auto;
+      z-index: 260;
+      box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.72), 0 20px 60px rgba(0, 0, 0, 0.85);
+    }
+    .cctv-frame-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #05080c;
+      border: 1px solid rgba(63, 185, 80, 0.4);
+      border-radius: 7px;
+      overflow: hidden;
+      margin-bottom: 8px;
+      cursor: zoom-in;
+    }
+    #cctv-card.expanded .cctv-frame-wrap {
+      cursor: zoom-out;
+    }
+    .cctv-frame-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cctv-overlay-tag {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(0, 0, 0, 0.75);
+      border: 1px solid rgba(63, 185, 80, 0.5);
+      color: #3fb950;
+      font-family: var(--font-mono);
+      font-size: 8px;
+      padding: 2px 6px;
+      border-radius: 3px;
+      letter-spacing: 1px;
+    }
+
+    /* ── 6. UNIFIED BOTTOM COMMAND DOCK (#command-dock) ──────────────────────── */
+    #command-dock {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 145;
+      width: min(95vw, 1220px);
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      border-radius: 13px;
+      backdrop-filter: blur(28px) saturate(1.35);
+      -webkit-backdrop-filter: blur(28px) saturate(1.35);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65), 0 0 28px rgba(0, 212, 255, 0.08);
+    }
+    .dock-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .dock-section:first-child {
+      border-right: 1px solid rgba(123, 189, 211, 0.16);
+      padding-right: 12px;
+    }
+    .dock-section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 8px;
+      letter-spacing: 1.8px;
+      color: rgba(190, 221, 230, 0.62);
+      text-transform: uppercase;
+    }
+    .style-button-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 6px;
+    }
+    .style-btn {
+      position: relative;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 7px 6px 6px;
+      color: var(--text-primary);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      transition: all var(--transition-fast);
+    }
+    .style-btn:hover {
+      border-color: rgba(0, 212, 255, 0.45);
+      background: rgba(0, 212, 255, 0.09);
+    }
+    .style-btn.active {
+      background: rgba(0, 212, 255, 0.2);
+      border-color: var(--accent);
+      box-shadow: 0 0 14px rgba(0, 212, 255, 0.28);
+      color: #fff;
+    }
+    .style-btn .btn-icon { font-size: 15px; line-height: 1; }
+    .style-btn .btn-label {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      font-weight: 600;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+    }
+    .style-btn .btn-key {
+      position: absolute;
+      top: 3px;
+      right: 4px;
+      font-family: var(--font-mono);
+      font-size: 7px;
+      opacity: 0.45;
+    }
+
+    /* Location & Map Source Pills in Command Dock */
+    .location-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .loc-pill {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 500;
+      letter-spacing: 0.6px;
+      padding: 6px 9px;
+      border-radius: 6px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: all var(--transition-fast);
+      text-transform: uppercase;
+    }
+    .loc-pill:hover {
+      border-color: var(--accent);
+      color: #fff;
+      background: rgba(0, 212, 255, 0.12);
+    }
+    .loc-pill.active {
+      background: rgba(0, 212, 255, 0.22);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .coord-jump-input {
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 6px;
+      padding: 5px 8px;
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      width: 155px;
+      outline: none;
+    }
+    .coord-jump-input:focus { border-color: var(--accent); }
+
+    /* ── 7. FIRST-PERSON COCKPIT / BRIDGE VISOR HUD (#cockpit-hud) ───────────── */
+    #cockpit-hud {
+      --cockpit-accent: #00dcff;
+      position: fixed;
+      inset: 0;
+      z-index: 140;
+      pointer-events: none;
+      display: none;
+      font-family: var(--font-mono);
+      color: #f4fbff;
+      text-shadow: 0 0 10px rgba(0, 220, 255, 0.6), 0 1px 2px #000;
+    }
+    #cockpit-hud.active { display: block; }
+    .cockpit-frame-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      color: rgba(0, 220, 255, 0.36);
+    }
+    .cockpit-center-reticle {
+      position: absolute;
+      top: 50%; left: 50%;
+      width: min(420px, 52vw);
+      height: min(420px, 52vw);
+      transform: translate(-50%, -50%);
+      color: rgba(0, 220, 255, 0.45);
+    }
+    .cockpit-topline {
+      position: absolute;
+      top: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      background: rgba(2, 12, 20, 0.85);
+      border: 1px solid rgba(0, 220, 255, 0.4);
+      border-radius: 10px;
+      padding: 8px 16px;
+      pointer-events: auto;
+      box-shadow: 0 0 24px rgba(0, 220, 255, 0.2);
+    }
+    .cockpit-tape {
+      position: absolute;
+      top: 26%;
+      bottom: 26%;
+      width: 86px;
+      background: rgba(2, 12, 20, 0.68);
+      border: 1px solid rgba(0, 220, 255, 0.32);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px 10px;
+    }
+    .cockpit-tape.left { left: clamp(32px, 6vw, 110px); }
+    .cockpit-tape.right { right: clamp(32px, 6vw, 110px); text-align: right; }
+    .tape-title {
+      font-size: 8px;
+      letter-spacing: 1.5px;
+      color: rgba(244, 251, 255, 0.6);
+    }
+    .tape-current {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--cockpit-accent);
+      border-top: 1px solid rgba(0, 220, 255, 0.4);
+      border-bottom: 1px solid rgba(0, 220, 255, 0.4);
+      padding: 6px 0;
+    }
+    .exit-cockpit-btn {
+      background: rgba(255, 68, 68, 0.2);
+      border: 1px solid #ff4444;
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .exit-cockpit-btn:hover { background: rgba(255, 68, 68, 0.45); }
+
+    /* Toast Notification */
+    #toast {
+      position: fixed;
+      top: 72px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 200;
+      background: rgba(6, 20, 30, 0.92);
+      border: 1px solid var(--accent);
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 1.2px;
+      padding: 7px 16px;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s ease;
+    }
+    #toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Power-Up / API Keys Modal */
+    #powerup-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 250;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #powerup-modal.active { display: flex; }
+    .modal-card {
+      width: min(92vw, 460px);
+      padding: 18px 20px;
+      gap: 12px;
+    }
+
+    @media (max-width: 960px) {
+      #command-dock { grid-template-columns: 1fr; bottom: 8px; }
+      .dock-section:first-child { border-right: none; border-bottom: 1px solid rgba(123, 189, 211, 0.16); padding-right: 0; padding-bottom: 6px; }
+      #left-drawer { width: 290px; }
+      #right-stack { width: 290px; }
+      #globe-actions { top: auto; bottom: 155px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 1. 3D CESIUM GLOBE & SCREEN-SPACE DETECTION CANVAS -->
+  <div id="cesiumContainer"></div>
+  <div id="scope-mask"></div>
+  <canvas id="world-overlay-canvas"></canvas>
+
+  <!-- 2. TOP SCENE CHROME -->
+  <div id="title-bar">
+    <div class="title-row">
+      <button type="button" class="brand-logo-btn" onclick="resetGlobeHome()" title="Reset Globe to Finland Overview (H)" style="padding:0; overflow:hidden;">
+        <img src="./icon.svg" alt="God's Eye View" style="width:100%; height:100%; display:block;" />
+      </button>
+      <span id="title-wordmark" translate="no">GOD'S EYE <span class="title-accent">VIEW</span></span>
+    </div>
+    <div class="title-sub-row">
+      <span class="subtitle">FINLAND OSINT // v2.0.0</span>
+      <span class="fps-badge" id="fps-readout">60 FPS</span>
+      <a href="index.html" class="classic-link" title="Switch to Classic 2D Leaflet Map">2D CLASSIC ↗</a>
+    </div>
+  </div>
+
+  <!-- Top-Center Globe Actions -->
+  <div id="globe-actions">
+    <button class="globe-action-btn" id="btn-drawer-toggle" onclick="toggleLeftDrawer()" title="Toggle Intelligence Feed Drawer">
+      <span class="material-symbols-outlined" style="font-size:15px">right_panel_open</span> ROSTER
+    </button>
+    <div class="globe-action-divider"></div>
+    <button class="globe-action-btn" id="btn-tilt" onclick="toggleCameraTilt()" title="Toggle 35° Oblique vs Nadir View (T)">
+      <span class="material-symbols-outlined" style="font-size:15px">view_in_ar</span> 35° TILT
+    </button>
+    <button class="globe-action-btn" id="btn-orbit" onclick="toggleCameraOrbit()" title="Orbit Around Camera Center (O)">
+      <span class="material-symbols-outlined" style="font-size:15px">restart_alt</span> ORBIT
+    </button>
+    <button class="globe-action-btn active" id="btn-hud" onclick="toggleTacticalHud()" title="Toggle Tactical Intelligence HUD (U)">
+      <span class="material-symbols-outlined" style="font-size:15px">radar</span> HUD
+    </button>
+    <button class="globe-action-btn active" id="btn-detect" onclick="cycleDetectionMode()" title="Cycle AI Detection Bounding Boxes (D)">
+      <span class="material-symbols-outlined" style="font-size:15px">ads_click</span> <span id="detect-btn-label">DETECT: DENSE</span>
+    </button>
+    <button class="globe-action-btn" id="btn-scope" onclick="toggleScopeMask()" title="Toggle Optical Keyhole Scope Mask">
+      <span class="material-symbols-outlined" style="font-size:15px">adjust</span> SCOPE
+    </button>
+    <button class="globe-action-btn" id="btn-weather-radar" onclick="toggleWeatherRadar()" title="Toggle Live Weather Precipitation Radar">
+      <span class="material-symbols-outlined" style="font-size:15px">rainy</span> RADAR
+    </button>
+    <button class="globe-action-btn" id="btn-3d-terrain" onclick="toggle3DTerrain()" title="Toggle Re:Earth 3D Quantized-Mesh Terrain">
+      <span class="material-symbols-outlined" style="font-size:15px">terrain</span> 3D MESH
+    </button>
+    <div class="globe-action-divider"></div>
+    <button class="globe-action-btn" onclick="openPowerUpModal()" title="Configure Cesium Ion / Google 3D / Digitransit Keys">
+      <span class="material-symbols-outlined" style="font-size:15px">bolt</span> POWER UP
+    </button>
+  </div>
+
+  <!-- Top-Right Style Indicator -->
+  <div id="style-indicator">
+    <span class="indicator-label">ACTIVE SENSOR</span>
+    <span class="indicator-value" id="active-style-name">NORMAL</span>
+  </div>
+  <div id="orbit-indicator">↻ ORBIT LOCK ACTIVE</div>
+
+  <!-- 3. TACTICAL INTELLIGENCE HUD OVERLAY -->
+  <div id="intel-hud" class="active" data-variant="tactical">
+    <div class="hud-center-reticle"></div>
+
+    <div class="hud-corner hud-top-left">
+      <div class="hud-bracket">┌</div>
+      <div class="hud-content">
+        <div class="hud-readout"><div class="hud-classification">UNCLASSIFIED // PUBLIC OSINT // FIN-NORTH</div></div>
+        <div class="hud-readout"><div class="hud-system">KH-11 KENNAN // DIGITRAFFIC · OPENSKY · HSL</div></div>
+        <div class="hud-readout"><div class="hud-mode" id="hud-mode">OPTICAL // RGB-3D</div></div>
+        <div class="hud-summary-wrap">
+          <div class="hud-readout"><div class="hud-summary-label">LIVE TELEMETRY FEEDS</div></div>
+          <div class="hud-readout"><div class="hud-summary" id="hud-summary">SYNCING FINLAND SENSORS...</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-corner hud-top-right">
+      <div class="hud-content" style="text-align: right">
+        <div class="hud-readout">
+          <div class="hud-rec"><span id="hud-rec-dot">●</span> REC  <span id="hud-timestamp">--:--:-- UTC</span></div>
+        </div>
+        <div class="hud-readout"><div class="hud-orbital" id="hud-orbital">ORB: SENTINEL-2B // INC 98.6° // SUN-SYNC</div></div>
+      </div>
+      <div class="hud-bracket">┐</div>
+    </div>
+
+    <div class="hud-corner hud-bottom-left">
+      <div class="hud-bracket">└</div>
+      <div class="hud-content">
+        <div class="hud-readout"><div id="hud-mgrs">MGRS: 35V LG 86420 68910</div></div>
+        <div class="hud-readout"><div id="hud-latlon">LAT 60.1699° N // LON 24.9384° E</div></div>
+      </div>
+    </div>
+
+    <div class="hud-corner hud-bottom-right">
+      <div class="hud-content" style="text-align: right">
+        <div class="hud-readout"><div id="hud-gsd">GSD: 1.24 M // FOV 45.0°</div></div>
+        <div class="hud-readout"><div id="hud-alt">ALT: 420.0 KM // PITCH -90°</div></div>
+        <div class="hud-readout"><div id="hud-target-readout">TARGET: NONE LOCKED</div></div>
+        <button id="cockpit-entry-readout" type="button" hidden onclick="enterCockpitView()">
+          <span class="material-symbols-outlined" style="font-size:15px">flight</span>
+          <span id="cockpit-entry-label">ENTER COCKPIT VIEW [C]</span>
+        </button>
+      </div>
+      <div class="hud-bracket">┘</div>
+    </div>
+
+    <div class="hud-edge hud-left-edge">
+      <div class="hud-readout"><div id="hud-coll">COLL: MULTI-SPECTRAL LIVE</div></div>
+      <div class="hud-readout"><div id="hud-ona">ONA: 0.0° // AZ: 000°</div></div>
+    </div>
+
+    <div class="hud-edge hud-right-edge">
+      <div class="hud-readout"><div id="hud-sensor-line1">DETECTION: ELASTIC 75%</div></div>
+      <div class="hud-readout"><div id="hud-sensor-line2">TERRAIN: WGS84 ELLIPSOID MESH</div></div>
+    </div>
+  </div>
+
+  <!-- 4. LEFT SIDEBAR DRAWER (ROSTER, SHADER OPTICS, TELEMETRY STATS) -->
+  <aside id="left-drawer">
+    <div class="glass-panel" style="flex: 1;">
+      <div class="panel-header-bar">
+        <span class="panel-header-title">
+          <span class="material-symbols-outlined" style="font-size:15px">satellite_alt</span>
+          FINLAND LIVE SIGNALS
+        </span>
+        <span class="panel-badge" id="total-entities-badge">0 ACTIVE</span>
+      </div>
+
+      <!-- Layer Toggle Matrix -->
+      <div class="layer-matrix">
+        <button class="layer-btn active" data-layer="all" onclick="selectLayerMode('all')">
+          <span>🌐 ALL</span>
+          <span class="l-count" id="cnt-all">0</span>
+        </button>
+        <button class="layer-btn" data-layer="flight" onclick="selectLayerMode('flight')">
+          <span>✈️ AIR</span>
+          <span class="l-count" id="cnt-flight">0</span>
+        </button>
+        <button class="layer-btn" data-layer="marine" onclick="selectLayerMode('marine')">
+          <span>🚢 AIS</span>
+          <span class="l-count" id="cnt-marine">0</span>
+        </button>
+        <button class="layer-btn" data-layer="rail" onclick="selectLayerMode('rail')">
+          <span>🚆 RAIL</span>
+          <span class="l-count" id="cnt-rail">0</span>
+        </button>
+        <button class="layer-btn" data-layer="bus" onclick="selectLayerMode('bus')">
+          <span>🚌 BUS</span>
+          <span class="l-count" id="cnt-bus">0</span>
+        </button>
+        <button class="layer-btn" data-layer="road" onclick="selectLayerMode('road')">
+          <span>🚜 ROAD</span>
+          <span class="l-count" id="cnt-road">0</span>
+        </button>
+        <button class="layer-btn" data-layer="cctv" onclick="selectLayerMode('cctv')">
+          <span>📷 CCTV</span>
+          <span class="l-count" id="cnt-cctv">0</span>
+        </button>
+        <button class="layer-btn" onclick="triggerAllRefresh()" title="Force refresh all live APIs">
+          <span>↻ SYNC</span>
+          <span class="l-count">NOW</span>
+        </button>
+      </div>
+
+      <!-- Search & Sub-Tab Switcher -->
+      <div class="drawer-controls">
+        <input type="text" id="entity-search" class="search-input" placeholder="Filter callsign, MMSI, train #, city, camera..." />
+        <div class="drawer-tabs">
+          <button class="drawer-tab active" data-tab="list" onclick="switchDrawerTab('list')">ROSTER</button>
+          <button class="drawer-tab" data-tab="optics" onclick="switchDrawerTab('optics')">OPTICS</button>
+          <button class="drawer-tab" data-tab="stats" onclick="switchDrawerTab('stats')">STATS</button>
+          <button class="drawer-tab" data-tab="about" onclick="switchDrawerTab('about')">ABOUT</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: Live Roster List -->
+      <div id="entity-list-panel"></div>
+
+      <!-- TAB 2: Sensor Shader & Post-Process Tuning -->
+      <div id="optics-panel">
+        <div class="optics-group">
+          <div class="optics-group-title">
+            <span>FLIR THERMAL PARAMETERS</span>
+            <span>KEY [4]</span>
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Thermal Sensitivity</span><span id="val-flir-sens">0.85</span></div>
+            <input type="range" min="0.1" max="1.0" step="0.05" value="0.85" oninput="updateShaderUniform('thermal', 'sensitivity', this.value, 'val-flir-sens')" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Hot-Spot Bloom</span><span id="val-flir-bloom">0.45</span></div>
+            <input type="range" min="0.0" max="1.0" step="0.05" value="0.45" oninput="updateShaderUniform('thermal', 'bloom', this.value, 'val-flir-bloom')" />
+          </div>
+          <div class="toggle-row">
+            <span>Polarity (WHOT / BHOT)</span>
+            <button class="loc-pill" id="btn-flir-polarity" onclick="toggleFlirPolarity()">WHITE-HOT</button>
+          </div>
+          <div class="toggle-row">
+            <span>Ironbow "Predator" Palette</span>
+            <button class="loc-pill" id="btn-flir-ironbow" onclick="toggleFlirIronbow()">OFF (MONO)</button>
+          </div>
+        </div>
+
+        <div class="optics-group">
+          <div class="optics-group-title">
+            <span>NVG PVS-14 INTENSIFIER</span>
+            <span>KEY [3]</span>
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Tube Gain</span><span id="val-nvg-gain">0.55</span></div>
+            <input type="range" min="0.1" max="1.0" step="0.05" value="0.55" oninput="updateShaderUniform('surveillance', 'gain', this.value, 'val-nvg-gain')" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Halation / Corona Bloom</span><span id="val-nvg-bloom">0.35</span></div>
+            <input type="range" min="0.0" max="1.0" step="0.05" value="0.35" oninput="updateShaderUniform('surveillance', 'bloom', this.value, 'val-nvg-bloom')" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Scanline Intensity</span><span id="val-nvg-scan">0.80</span></div>
+            <input type="range" min="0.0" max="1.0" step="0.05" value="0.80" oninput="updateShaderUniform('surveillance', 'scanlineStr', this.value, 'val-nvg-scan')" />
+          </div>
+        </div>
+
+        <div class="optics-group">
+          <div class="optics-group-title">
+            <span>CRT TERMINAL & POST-FX</span>
+            <span>KEY [2]</span>
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>CRT Pixelation Grid</span><span id="val-crt-pix">2.5</span></div>
+            <input type="range" min="1.0" max="8.0" step="0.5" value="2.5" oninput="updateShaderUniform('retro', 'pixelation', this.value, 'val-crt-pix')" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Signal Instability / Glitch</span><span id="val-crt-inst">0.40</span></div>
+            <input type="range" min="0.0" max="1.0" step="0.05" value="0.40" oninput="updateShaderUniform('retro', 'instability', this.value, 'val-crt-inst')" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Unsharp Mask Sharpen</span><span id="val-sharpen">0.50</span></div>
+            <input type="range" min="0.0" max="1.5" step="0.05" value="0.50" oninput="updateSharpenAmount(this.value)" />
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Analytics & Time-Series Chart -->
+      <div id="stats-panel">
+        <div class="stat-card">
+          <div class="stat-label" id="stat-main-title">TOTAL TRACKED OBJECTS</div>
+          <div class="stat-big" id="stat-main-value">0</div>
+        </div>
+        <div class="stat-grid-2">
+          <div class="stat-card">
+            <div class="stat-label" id="stat-sec1-title">AIR & SEA</div>
+            <div class="stat-big" id="stat-sec1-value" style="font-size:1.05rem">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label" id="stat-sec2-title">LAND & TRANSIT</div>
+            <div class="stat-big" id="stat-sec2-value" style="font-size:1.05rem">0</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">DOMAIN BREAKDOWN</div>
+          <div id="stat-breakdown-box" style="font-family:var(--font-mono); font-size:10px; line-height:1.7; margin-top:6px;"></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">LIVE TELEMETRY TIMELINE</div>
+          <div style="position:relative; height:145px; width:100%; margin-top:6px;">
+            <canvas id="historyChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: About & Quick User Guide -->
+      <div id="about-panel" style="flex:1; overflow-y:auto; padding:10px 12px; display:none; flex-direction:column; gap:8px;">
+        <div class="stat-card" style="display:flex; align-items:center; gap:10px;">
+          <img src="./icon.svg" alt="God's Eye View" style="width:38px; height:38px; border-radius:9px;" />
+          <div>
+            <div style="font-family:var(--font-mono); font-size:11px; font-weight:700; color:#fff;">GOD'S EYE VIEW // FINLAND</div>
+            <div style="font-family:var(--font-mono); font-size:9px; color:var(--accent);">VERSION v2.0.0 • 3D OSINT CONSOLE</div>
+          </div>
+        </div>
+
+        <div class="stat-card" style="font-size:10px; line-height:1.55; color:var(--text-secondary);">
+          <div class="stat-label" style="color:var(--accent); margin-bottom:6px;">🧭 USER GUIDE</div>
+          <div>• <b style="color:#fff;">Navigate 3D Globe:</b> Drag to move, scroll to zoom, right-drag or click <b>35° TILT</b> to change angle, and use the bottom <b>Sector Jump</b> bar to fly to Finnish cities or search coordinates.</div>
+          <div style="margin-top:5px;">• <b style="color:#fff;">Sensor Shaders (Keys 1–6):</b> Switch between <b>Normal, CRT, Night Vision (NVG), FLIR Thermal, Anime,</b> and <b>Noir</b> in the bottom dock, and fine-tune sliders under <b>OPTICS</b>.</div>
+          <div style="margin-top:5px;">• <b style="color:#fff;">Target Lock & 3D Routes:</b> Click any aircraft, ship, train, or bus to fade other signals, show its <b>solid travelled line</b> + <b>dotted destination line</b>, and inspect nearby contacts.</div>
+          <div style="margin-top:5px;">• <b style="color:#fff;">Cockpit / Bridge View (Key C):</b> With any target locked, press <b>C</b> or click <b>Cockpit / Bridge View</b> to ride inside in first person. Press <b>Esc</b> to exit.</div>
+          <div style="margin-top:5px;">• <b style="color:#fff;">CCTV & 24h Time-Lapse:</b> Click any green <b>CAM</b> icon for roadside weather photos (~10-min intervals), press <b>▶ PLAY</b> or scrub the 24h timeline, and click the image or <b>⤢</b> to enlarge.</div>
+        </div>
+
+        <div class="stat-card" style="font-family:var(--font-mono); font-size:9px; line-height:1.65; color:var(--text-secondary);">
+          <div class="stat-label" style="color:var(--accent); margin-bottom:4px;">⌨️ SHORTCUTS</div>
+          <div><b style="color:#fff;">1–6</b> Sensor Shaders &nbsp;•&nbsp; <b style="color:#fff;">C</b> Cockpit View</div>
+          <div><b style="color:#fff;">U</b> Tactical HUD &nbsp;•&nbsp; <b style="color:#fff;">D</b> Detection Boxes</div>
+          <div><b style="color:#fff;">T</b> 35° Tilt &nbsp;•&nbsp; <b style="color:#fff;">O</b> Orbit &nbsp;•&nbsp; <b style="color:#fff;">H</b> Reset Home</div>
+          <div><b style="color:#fff;">ESC</b> Release Target / Exit Visor</div>
+        </div>
+
+        <div class="stat-card" style="font-size:9.5px; line-height:1.5; color:var(--text-secondary);">
+          <div class="stat-label" style="color:var(--accent); margin-bottom:4px;">📡 DATA SOURCES</div>
+          Digitraffic (Rail, Road, Marine AIS, CCTV — CC 4.0 BY), HSL & Digitransit MQTT, Föli SIRI, OnniBus (Scheduled), OpenSky, RainViewer Radar, Esri Imagery & Re:Earth 3D Terrain.
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 5. RIGHT INSPECTOR STACK (LOCKED TARGET + CCTV WEATHER CAMERA VIEWER) -->
+  <div id="right-stack">
+    <!-- Locked Target Card -->
+    <div id="target-card" class="glass-panel">
+      <div class="card-top">
+        <div>
+          <div style="font-family:var(--font-mono); font-size:8px; letter-spacing:1.6px; color:var(--accent);">TARGET LOCK // TRACKING</div>
+          <div id="tc-title" style="font-family:var(--font-mono); font-size:13px; font-weight:700; color:#fff; margin-top:2px;">-</div>
+          <div id="tc-sub" style="font-size:10px; color:var(--text-secondary); margin-top:1px;">-</div>
+        </div>
+        <button class="card-close-btn" onclick="clearSelectedTarget()" title="Release Target Lock [ESC]">✕</button>
+      </div>
+
+      <div class="telemetry-grid">
+        <div>
+          <div class="t-cell-label">SPEED / SOG</div>
+          <div class="t-cell-val" id="tc-speed">-</div>
+        </div>
+        <div>
+          <div class="t-cell-label">HEADING / COG</div>
+          <div class="t-cell-val" id="tc-heading">-</div>
+        </div>
+        <div>
+          <div class="t-cell-label" id="tc-extra1-label">ALTITUDE /ORIGIN</div>
+          <div class="t-cell-val" id="tc-extra1-val">-</div>
+        </div>
+        <div>
+          <div class="t-cell-label" id="tc-extra2-label">STATUS / ETA</div>
+          <div class="t-cell-val" id="tc-extra2-val">-</div>
+        </div>
+      </div>
+
+      <div class="target-actions">
+        <button class="tactical-btn primary" onclick="enterCockpitView()">
+          <span class="material-symbols-outlined" style="font-size:15px">flight</span>
+          <span id="tc-cockpit-btn-text">COCKPIT VIEW</span>
+        </button>
+        <button class="tactical-btn" onclick="flyToSelectedTarget()">
+          <span class="material-symbols-outlined" style="font-size:15px">my_location</span>
+          CENTER
+        </button>
+      </div>
+
+      <div style="margin-top:10px; border-top:1px solid rgba(255,255,255,0.08); padding-top:8px;">
+        <div style="font-family:var(--font-mono); font-size:8px; letter-spacing:1.4px; color:var(--text-secondary);">NEARBY CONTACTS (PROXIMITY ROSTER)</div>
+        <div class="contacts-list" id="tc-contacts-list"></div>
+      </div>
+    </div>
+
+    <!-- Finnish Road Weather Camera (Digitraffic CCTV) Inspector -->
+    <div id="cctv-card" class="glass-panel">
+      <div class="card-top">
+        <div>
+          <div style="font-family:var(--font-mono); font-size:8px; letter-spacing:1.6px; color:var(--cctv-color);">LIVE PUBLIC CAMERA // DIGITRAFFIC</div>
+          <div id="cctv-title" style="font-family:var(--font-mono); font-size:12px; font-weight:700; color:#fff; margin-top:2px;">-</div>
+          <div id="cctv-sub" style="font-size:10px; color:var(--text-secondary);">-</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button id="cctv-expand-btn" class="card-close-btn" onclick="toggleCctvExpand()" title="Expand / Shrink camera image" style="font-size:15px;">⤢</button>
+          <button class="card-close-btn" onclick="closeCctvCard()">✕</button>
+        </div>
+      </div>
+      <div class="cctv-frame-wrap" onclick="toggleCctvExpand()" title="Click image to expand / shrink">
+        <span class="cctv-overlay-tag" id="cctv-preset-label">CAM 01</span>
+        <img id="cctv-image" src="" alt="Finnish Road Weather Camera Feed" />
+      </div>
+      <div style="background:rgba(0,0,0,0.35); border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:7px 8px; margin-bottom:8px; display:flex; flex-direction:column; gap:5px;">
+        <div style="display:flex; align-items:center; gap:5px;">
+          <button id="cctv-play-btn" class="loc-pill" onclick="toggleCctvPlayback()" style="padding:3px 7px; font-size:8px;">▶ PLAY</button>
+          <button class="loc-pill" onclick="stepCctvHistory(-1)" style="padding:3px 6px; font-size:8px;">⏮</button>
+          <input type="range" id="cctv-history-slider" min="0" max="0" value="0" oninput="seekCctvHistory(Number(this.value))" style="flex:1;" />
+          <button class="loc-pill" onclick="stepCctvHistory(1)" style="padding:3px 6px; font-size:8px;">⏭</button>
+          <button id="cctv-live-btn" class="loc-pill active" onclick="jumpCctvLive()" style="padding:3px 7px; font-size:8px;">LIVE</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:8px; color:var(--text-secondary);">
+          <span id="cctv-history-info">Loading 24h history...</span>
+          <span id="cctv-history-counter">-/-</span>
+        </div>
+      </div>
+      <div class="location-row" id="cctv-presets-row"></div>
+    </div>
+  </div>
+
+  <!-- 6. FIRST-PERSON COCKPIT / BRIDGE VISOR HUD OVERLAY -->
+  <section id="cockpit-hud" aria-label="First-Person Tactical Visor">
+    <svg class="cockpit-frame-svg" viewBox="0 0 1200 720" preserveAspectRatio="none">
+      <g fill="none" stroke="currentColor" stroke-width="1.2">
+        <path d="M42 106H234L266 126H334 M866 126H934L966 106H1158"/>
+        <path d="M42 616H226L254 598H320 M880 598H946L974 616H1158"/>
+        <path d="M322 650H878L858 622H728L708 634H492L472 622H342Z"/>
+      </g>
+    </svg>
+    <svg class="cockpit-center-reticle" viewBox="0 0 600 600" fill="none">
+      <circle cx="300" cy="300" r="220" stroke="currentColor" stroke-opacity="0.3" stroke-dasharray="6 8"/>
+      <circle cx="300" cy="300" r="120" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="140 24"/>
+      <path d="M240 300H280 M320 300H360 M300 240V280 M300 320V360" stroke="currentColor" stroke-width="1.5"/>
+    </svg>
+
+    <div class="cockpit-topline">
+      <div>
+        <div id="ck-mode-kicker" style="font-size:8px; letter-spacing:2px; color:var(--accent);">FIRST-PERSON COCKPIT LOCK</div>
+        <div id="ck-callsign" style="font-size:15px; font-weight:700; letter-spacing:2px;">FIN1EH</div>
+        <div id="ck-meta" style="font-size:9px; color:var(--text-secondary);">HDG 225° // GS 765 KM/H</div>
+      </div>
+      <button class="globe-action-btn" onclick="cycleStyleNext()" title="Cycle Sensor Vision Mode">
+        <span class="material-symbols-outlined" style="font-size:15px">palette</span>
+        <span id="ck-vision-label">VISION: NORMAL</span>
+      </button>
+      <button class="exit-cockpit-btn" onclick="exitCockpitView()">EXIT VISOR [ESC]</button>
+    </div>
+
+    <div class="cockpit-tape left">
+      <span class="tape-title">SPEED</span>
+      <span style="font-size:10px; opacity:0.5" id="ck-spd-high">--</span>
+      <div class="tape-current" id="ck-spd-cur">0 KM/H</div>
+      <span style="font-size:10px; opacity:0.5" id="ck-spd-low">--</span>
+      <span class="tape-title" id="ck-spd-knots">0 KTS</span>
+    </div>
+
+    <div class="cockpit-tape right">
+      <span class="tape-title">ALTITUDE</span>
+      <span style="font-size:10px; opacity:0.5" id="ck-alt-high">--</span>
+      <div class="tape-current" id="ck-alt-cur">0 M</div>
+      <span style="font-size:10px; opacity:0.5" id="ck-alt-low">--</span>
+      <span class="tape-title" id="ck-alt-ft">0 FT</span>
+    </div>
+  </section>
+
+  <!-- 7. UNIFIED BOTTOM COMMAND DOCK -->
+  <div id="command-dock">
+    <!-- Left Slot: Quick Locations & Map Base Stack -->
+    <div class="dock-section">
+      <div class="dock-section-header">
+        <span>📍 SECTOR JUMP // FINLAND & BALTIC</span>
+        <div style="display:flex; gap:4px;">
+          <button class="loc-pill active" data-basemap="esri" onclick="setBaseMap('esri')" style="padding:2px 6px; font-size:8px;">3D SAT</button>
+          <button class="loc-pill" data-basemap="dark" onclick="setBaseMap('dark')" style="padding:2px 6px; font-size:8px;">DARK OPS</button>
+          <button class="loc-pill" data-basemap="osm" onclick="setBaseMap('osm')" style="padding:2px 6px; font-size:8px;">OSM</button>
+        </div>
+      </div>
+      <div class="location-row">
+        <input type="text" id="coord-jump" class="coord-jump-input" placeholder="City or lat,lon (Enter)..." onkeydown="if(event.key==='Enter') handleLocationSearch(this.value)" />
+        <button class="loc-pill active" onclick="flyToSector('finland')">🇫🇮 FINLAND</button>
+        <button class="loc-pill" onclick="flyToSector('helsinki')">HELSINKI</button>
+        <button class="loc-pill" onclick="flyToSector('efhk')">✈️ EFHK AIRPORT</button>
+        <button class="loc-pill" onclick="flyToSector('turku')">TURKU</button>
+        <button class="loc-pill" onclick="flyToSector('tampere')">TAMPERE</button>
+        <button class="loc-pill" onclick="flyToSector('oulu')">OULU</button>
+        <button class="loc-pill" onclick="flyToSector('rovaniemi')">ROVANIEMI</button>
+        <button class="loc-pill" onclick="flyToSector('kotka')">⚓ KOTKA PORT</button>
+        <button class="loc-pill" onclick="flyToSector('mariehamn')">ÅLAND</button>
+      </div>
+    </div>
+
+    <!-- Right Slot: Visual Sensor Presets (GLSL Post-Process Shaders) -->
+    <div class="dock-section">
+      <div class="dock-section-header">
+        <span>🎨 GLSL SENSOR PRESETS</span>
+        <span id="shader-status-mini" style="color:var(--accent)">OPTICAL RGB</span>
+      </div>
+      <div class="style-button-grid">
+        <button class="style-btn active" data-style="normal" onclick="setVisualStyle('normal')" title="Standard Satellite & 3D Terrain [1]">
+          <span class="btn-icon">◯</span>
+          <span class="btn-label">Normal</span>
+          <span class="btn-key">1</span>
+        </button>
+        <button class="style-btn" data-style="retro" onclick="setVisualStyle('retro')" title="CRT Phosphor Monitor with Bayer Dithering & Scanlines [2]">
+          <span class="btn-icon">▦</span>
+          <span class="btn-label">CRT</span>
+          <span class="btn-key">2</span>
+        </button>
+        <button class="style-btn" data-style="surveillance" onclick="setVisualStyle('surveillance')" title="PVS-14 Night Vision Goggles (P43 Green Phosphor) [3]">
+          <span class="btn-icon">🌙</span>
+          <span class="btn-label">NVG</span>
+          <span class="btn-key">3</span>
+        </button>
+        <button class="style-btn" data-style="thermal" onclick="setVisualStyle('thermal')" title="FLIR Forward-Looking Infrared (WHOT/BHOT/Ironbow) [4]">
+          <span class="btn-icon">🌡️</span>
+          <span class="btn-label">FLIR</span>
+          <span class="btn-key">4</span>
+        </button>
+        <button class="style-btn" data-style="anime" onclick="setVisualStyle('anime')" title="Cel-Shaded Anime / Edge Outline Filter [5]">
+          <span class="btn-icon">✦</span>
+          <span class="btn-label">Anime</span>
+          <span class="btn-key">5</span>
+        </button>
+        <button class="style-btn" data-style="noir" onclick="setVisualStyle('noir')" title="High-Contrast Monochrome Film Noir [6]">
+          <span class="btn-icon">◐</span>
+          <span class="btn-label">Noir</span>
+          <span class="btn-key">6</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Banner -->
+  <div id="toast">SYSTEM READY</div>
+
+  <!-- Power-Up Modal (Optional Cesium Ion / Google 3D / Digitransit API Keys) -->
+  <div id="powerup-modal" onclick="if(event.target===this) closePowerUpModal()">
+    <div class="glass-panel modal-card">
+      <div class="panel-header-bar" style="margin:-18px -20px 8px; padding:12px 18px;">
+        <span class="panel-header-title"><span class="material-symbols-outlined" style="font-size:16px">bolt</span> POWER UP // OPTIONAL KEYS</span>
+        <button class="card-close-btn" onclick="closePowerUpModal()">✕</button>
+      </div>
+      <div style="font-size:11px; color:var(--text-secondary); line-height:1.5;">
+        God's Eye View Finland works <b>100% keyless out of the box</b> with Esri World Imagery, Re:Earth 3D Terrain, Digitraffic (Rail/Road/Marine/CCTV), HSL/Digitransit MQTT, and OpenSky. Add optional tokens below to unlock Cesium World Terrain or Digitransit GTFS routing:
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label style="font-family:var(--font-mono); font-size:9px; color:var(--accent);">CESIUM ION ACCESS TOKEN (OPTIONAL 3D WORLD TERRAIN & BING AERIAL)</label>
+        <input type="password" id="input-ion-token" class="search-input" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." />
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <label style="font-family:var(--font-mono); font-size:9px; color:var(--accent);">DIGITRANSIT SUBSCRIPTION KEY (OPTIONAL HSL ROUTE SHAPES)</label>
+        <input type="password" id="input-dt-key" class="search-input" placeholder="Paste digitransit-subscription-key..." />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+        <button class="tactical-btn" onclick="closePowerUpModal()">CANCEL</button>
+        <button class="tactical-btn primary" onclick="savePowerUpKeys()">SAVE & APPLY</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    /* ═══════════════════════════════════════════════════════════════════════════
+       1. CONFIGURATION, SECTORS, PORTS & INITIAL DATA SNAPSHOTS
+       ═══════════════════════════════════════════════════════════════════════════ */
+    const SECTORS = {
+      finland:   { lon: 25.2,    lat: 62.8,    alt: 1150000, heading: 0,   pitch: -82, label: "FINLAND OVERVIEW" },
+      helsinki:  { lon: 24.9384, lat: 60.1699, alt: 14500,   heading: 15,  pitch: -48, label: "HELSINKI METRO" },
+      efhk:      { lon: 24.9633, lat: 60.3172, alt: 9500,    heading: 330, pitch: -42, label: "HELSINKI-VANTAA (EFHK)" },
+      turku:     { lon: 22.2666, lat: 60.4518, alt: 16000,   heading: 45,  pitch: -48, label: "TURKU & ARCHIPELAGO" },
+      tampere:   { lon: 23.7610, lat: 61.4978, alt: 16000,   heading: 0,   pitch: -50, label: "TAMPERE SECTOR" },
+      oulu:      { lon: 25.4651, lat: 65.0121, alt: 18000,   heading: 20,  pitch: -50, label: "OULU BOTHNIAN BAY" },
+      rovaniemi: { lon: 25.7294, lat: 66.5039, alt: 22000,   heading: 10,  pitch: -48, label: "ROVANIEMI ARCTIC CIRCLE" },
+      kotka:     { lon: 26.9458, lat: 60.4664, alt: 15000,   heading: 340, pitch: -46, label: "PORT OF KOTKA-HAMINA" },
+      mariehamn: { lon: 19.9348, lat: 60.0970, alt: 24000,   heading: 60,  pitch: -48, label: "ÅLAND MARITIME JUNCTION" }
+    };
+
+    const CONFIG = {
+      version: '2.0.0',
+      historyMaxPoints: 36,
+      intervals: {
+        rail: 15000,
+        bus: 15000,
+        road: 60000,
+        marine: 18000,
+        flight: 20000,
+        cctv: 300000,
+        cleanupHSL: 30000
+      },
+      trunkLines: ['20', '30', '40', '500', '510', '520', '530', '550', '560', '570', '600'],
+      cityNames: {
+        hsl: 'Helsinki (HSL)', foli: 'Turku (Föli)', onnibus: 'OnniBus (Scheduled)',
+        korsisaari: 'Korsisaari (Commercial)', ingvessvanback: 'Ingves & Svanbäck',
+        tampere: 'Tampere (Nysse)',
+        oulu: 'Oulu (OSL)', linkki: 'Jyväskylä (Linkki)', lahti: 'Lahti (LSL)',
+        kuopio: 'Kuopio (Vilkku)', joensuu: 'Joensuu (JOJO)', vaasa: 'Vaasa (Lifti)',
+        lappeenranta: 'Lappeenranta', rovaniemi: 'Rovaniemi', hameenlinna: 'Hämeenlinna',
+        kotka: 'Kotka', kouvola: 'Kouvola', pori: 'Pori', mikkeli: 'Mikkeli', kajaani: 'Kajaani', salo: 'Salo'
+      },
+      taskLabels: {
+        "LEVELLING_GRAVEL_ROAD_SURFACE": "Gravel Levelling", "PAVING": "Paving", "PATCHING": "Patching",
+        "SALTING": "Salting", "SANDING": "Sanding", "PLOUGHING_AND_SLUSH_REMOVAL": "Snow Ploughing",
+        "BRUSHING": "Brushing", "DITCHING": "Ditching", "DUST_BINDING_OF_GRAVEL_ROAD_SURFACE": "Dust Binding",
+        "MECHANICAL_CUT": "Mechanical Cut", "CLEANSING_OF_BRIDGES": "Bridge Cleaning",
+        "LINE_SANDING": "Line Sanding", "COMPACTION_BY_ROLLING": "Rolling", "CRACK_FILLING": "Crack Filling",
+        "TRANSFER_OF_SNOW": "Snow Transfer", "ROAD_MARKINGS": "Road Markings",
+        "CLIENTS_QUALITY_CONTROL": "Quality Control", "HEATING": "Heating",
+        "ROAD_STATE_CHECKING": "Road Inspection", "OTHER": "Maintenance", "UNKNOWN": "Patrol"
+      }
+    };
+
+    const INITIAL_FLIGHTS = [
+      {"id":"flight-4aca84","type":"flight","icao24":"4aca84","callsign":"NSZ83AH","country":"Sweden","lon":21.3442,"lat":59.1988,"alt":11887,"onGround":false,"speed":903,"heading":59},
+      {"id":"flight-4780ba","type":"flight","icao24":"4780ba","callsign":"WIF28J","country":"Norway","lon":19.6913,"lat":69.5039,"alt":3437,"onGround":false,"speed":413,"heading":246},
+      {"id":"flight-461f9d","type":"flight","icao24":"461f9d","callsign":"FIN5KA","country":"Finland","lon":24.0047,"lat":60.1139,"alt":5745,"onGround":false,"speed":581,"heading":241},
+      {"id":"flight-461f6d","type":"flight","icao24":"461f6d","callsign":"FIN1EH","country":"Finland","lon":22.6753,"lat":59.0975,"alt":9632,"onGround":false,"speed":765,"heading":225},
+      {"id":"flight-460c17","type":"flight","icao24":"460c17","callsign":"OHEPB","country":"Finland","lon":23.4824,"lat":61.3858,"alt":1892,"onGround":false,"speed":350,"heading":245},
+      {"id":"flight-461f52","type":"flight","icao24":"461f52","callsign":"FIN7WG","country":"Finland","lon":22.8285,"lat":59.7992,"alt":8359,"onGround":false,"speed":773,"heading":242},
+      {"id":"flight-780c58","type":"flight","icao24":"780c58","callsign":"CHH408","country":"China","lon":30.2989,"lat":62.6405,"alt":11270,"onGround":false,"speed":935,"heading":86},
+      {"id":"flight-461fa8","type":"flight","icao24":"461fa8","callsign":"FIN7BV","country":"Finland","lon":19.1191,"lat":59.9759,"alt":11582,"onGround":false,"speed":818,"heading":267},
+      {"id":"flight-461fa5","type":"flight","icao24":"461fa5","callsign":"FIN45M","country":"Finland","lon":22.9408,"lat":59.3227,"alt":8192,"onGround":false,"speed":777,"heading":220},
+      {"id":"flight-4621df","type":"flight","icao24":"4621df","callsign":"FNG8","country":"Finland","lon":24.5927,"lat":64.6376,"alt":3040,"onGround":false,"speed":383,"heading":195},
+      {"id":"flight-4631cc","type":"flight","icao24":"4631cc","callsign":"ABF1","country":"Finland","lon":20.4609,"lat":61.5288,"alt":12497,"onGround":false,"speed":764,"heading":122},
+      {"id":"flight-460561","type":"flight","icao24":"460561","callsign":"OHCAZ","country":"Finland","lon":25.7246,"lat":62.1579,"alt":1654,"onGround":false,"speed":240,"heading":48},
+      {"id":"flight-4601f4","type":"flight","icao24":"4601f4","callsign":"FIN36J","country":"Finland","lon":25.3356,"lat":59.394,"alt":5494,"onGround":false,"speed":565,"heading":351},
+      {"id":"flight-4601f3","type":"flight","icao24":"4601f3","callsign":"FIN42T","country":"Finland","lon":25.1327,"lat":60.6193,"alt":3581,"onGround":false,"speed":395,"heading":65},
+      {"id":"flight-4601f7","type":"flight","icao24":"4601f7","callsign":"FIN593","country":"Finland","lon":25.0136,"lat":61.5323,"alt":5486,"onGround":false,"speed":476,"heading":360},
+      {"id":"flight-4601fb","type":"flight","icao24":"4601fb","callsign":"FIN1TJ","country":"Finland","lon":22.8724,"lat":62.0761,"alt":5486,"onGround":false,"speed":500,"heading":328},
+      {"id":"flight-4ca801","type":"flight","icao24":"4ca801","callsign":"RYR22PF","country":"Ireland","lon":24.1128,"lat":59.7774,"alt":4907,"onGround":false,"speed":667,"heading":60},
+      {"id":"flight-78139f","type":"flight","icao24":"78139f","callsign":"CHH754","country":"China","lon":25.5995,"lat":62.1047,"alt":10668,"onGround":false,"speed":902,"heading":76},
+      {"id":"flight-4cafd8","type":"flight","icao24":"4cafd8","callsign":"SAS711","country":"Ireland","lon":24.725,"lat":60.3167,"alt":1463,"onGround":false,"speed":391,"heading":268},
+      {"id":"flight-461e1d","type":"flight","icao24":"461e1d","callsign":"FIN440","country":"Finland","lon":25.179,"lat":61.0958,"alt":4237,"onGround":false,"speed":600,"heading":195},
+      {"id":"flight-461e1e","type":"flight","icao24":"461e1e","callsign":"FIN4CL","country":"Finland","lon":24.9093,"lat":62.1977,"alt":10866,"onGround":false,"speed":855,"heading":7},
+      {"id":"flight-4cad41","type":"flight","icao24":"4cad41","callsign":"SAS1017","country":"Ireland","lon":19.9685,"lat":63.0395,"alt":11582,"onGround":false,"speed":782,"heading":196}
+    ];
+
+    const MARINE_PORTS = {
+      "FIHEL": { code: "FIHEL", name: "Helsinki", lat: 60.155, lon: 24.955 },
+      "FIVSS": { code: "FIVSS", name: "Vuosaari", lat: 60.215, lon: 25.190 },
+      "FIHKO": { code: "FIHKO", name: "Hanko", lat: 59.820, lon: 22.970 },
+      "FITKU": { code: "FITKU", name: "Turku", lat: 60.435, lon: 22.220 },
+      "FINLI": { code: "FINLI", name: "Naantali", lat: 60.468, lon: 22.026 },
+      "FIMHQ": { code: "FIMHQ", name: "Mariehamn", lat: 60.093, lon: 19.928 },
+      "FIKTK": { code: "FIKTK", name: "Kotka", lat: 60.460, lon: 26.945 },
+      "FIHMN": { code: "FIHMN", name: "Hamina", lat: 60.535, lon: 27.185 },
+      "FIRAU": { code: "FIRAU", name: "Rauma", lat: 61.127, lon: 21.452 },
+      "FIPOR": { code: "FIPOR", name: "Pori", lat: 61.590, lon: 21.488 },
+      "FIVAA": { code: "FIVAA", name: "Vaasa", lat: 63.088, lon: 21.560 },
+      "FIKOK": { code: "FIKOK", name: "Kokkola", lat: 63.842, lon: 23.025 },
+      "FIOUL": { code: "FIOUL", name: "Oulu", lat: 65.000, lon: 25.415 },
+      "FIKEM": { code: "FIKEM", name: "Kemi", lat: 65.670, lon: 24.515 },
+      "EETLL": { code: "EETLL", name: "Tallinn", lat: 59.448, lon: 24.765 },
+      "SESTO": { code: "SESTO", name: "Stockholm", lat: 59.335, lon: 18.110 },
+      "DETRV": { code: "DETRV", name: "Travemünde", lat: 53.958, lon: 10.872 },
+      "PLGDY": { code: "PLGDY", name: "Gdynia", lat: 54.533, lon: 18.550 }
+    };
+
+    const appState = {
+      layerMode: 'all',
+      drawerTab: 'list',
+      searchQuery: '',
+      activeStyle: 'normal',
+      detectionMode: 'DENSE', // 'DENSE' | 'SPARSE' | 'OFF'
+      hudVisible: true,
+      scopeMask: false,
+      orbitActive: false,
+      tilted: false,
+      cockpitActive: false,
+      weatherRadarActive: false,
+      flirBlackHot: false,
+      flirIronbow: false,
+      selectedId: null,
+
+      // Telemetry collections
+      stations: {},
+      stationCoords: {},
+      trainMetadata: {},
+      railTrains: [],
+      hslVehicles: {},
+      busVehicles: {},
+      roadVehicles: [],
+      roadTrails: {},
+      marineMetadata: {},
+      marinePortCalls: {},
+      marineVessels: [],
+      marineTrails: {},
+      flightPlanes: INITIAL_FLIGHTS.slice(),
+      flightTrails: {},
+      cctvStations: [],
+
+      // Unified fast lookup by id -> item
+      entityMap: new Map(),
+
+      // Rolling history for chart
+      history: {
+        all: { times: [], counts: [] },
+        flight: { times: [], counts: [] },
+        marine: { times: [], counts: [] },
+        rail: { times: [], counts: [] },
+        bus: { times: [], counts: [] },
+        road: { times: [], counts: [] },
+        cctv: { times: [], counts: [] }
+      }
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('visible');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => el.classList.remove('visible'), 2600);
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       2. CESIUM 3D GLOBE INITIALIZATION (KEYLESS SATELLITE + RE:EARTH 3D TERRAIN)
+       ═══════════════════════════════════════════════════════════════════════════ */
+    let viewer = null;
+    let billboardCollection = null;
+    let routePolylines = null;
+    let routeEndpoints = null;
+    let routeLabels = null;
+    let stalkPolylines = null;
+    let railGeoJsonSource = null;
+    let weatherRadarLayer = null;
+    const billboardMap = new Map(); // id -> Cesium.Billboard
+
+    async function initCesiumGlobe() {
+      // Ensure Cesium cross-origin worker prefix has no trailing slash (prevents "Workers//" 404)
+      if (Cesium.TaskProcessor) {
+        Cesium.TaskProcessor._defaultWorkerModulePrefix = "Workers";
+        Cesium.TaskProcessor._workerModulePrefix = "Workers";
+      }
+
+      const ionToken = localStorage.getItem('gev_ion_token') || '';
+      if (ionToken) {
+        Cesium.Ion.defaultAccessToken = ionToken;
+      }
+
+      // Create viewer with guaranteed local EllipsoidTerrainProvider first so Earth renders immediately
+      viewer = new Cesium.Viewer('cesiumContainer', {
+        baseLayer: false,
+        terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+        baseLayerPicker: false,
+        geocoder: false,
+        homeButton: false,
+        sceneModePicker: false,
+        navigationHelpButton: false,
+        animation: false,
+        timeline: false,
+        fullscreenButton: false,
+        infoBox: false,
+        selectionIndicator: false,
+        skyAtmosphere: new Cesium.SkyAtmosphere(),
+        requestRenderMode: false,
+        msaaSamples: 2
+      });
+
+      // Ensure globe is visible and properly lit
+      viewer.scene.globe.show = true;
+      viewer.scene.globe.enableLighting = false;
+      viewer.scene.globe.depthTestAgainstTerrain = false;
+      viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#0b1622');
+      viewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#05070b');
+      viewer.scene.highDynamicRange = false;
+
+      // Attach Esri World Imagery (with instant OSM fallback if Esri fails)
+      try {
+        const esriProvider = await Cesium.ArcGisMapServerImageryProvider.fromUrl(
+          'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
+          { enablePickFeatures: false }
+        );
+        viewer.imageryLayers.addImageryProvider(esriProvider);
+      } catch (e) {
+        console.warn('Esri imagery fallback to OSM:', e);
+        viewer.imageryLayers.addImageryProvider(
+          new Cesium.OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/' })
+        );
+      }
+
+      // Optional Cesium Ion 3D terrain if token is configured
+      if (ionToken) {
+        try {
+          viewer.terrainProvider = await Cesium.CesiumTerrainProvider.fromIonAssetId(1, {
+            requestVertexNormals: true
+          });
+          document.getElementById('hud-sensor-line2').textContent = 'TERRAIN: CESIUM WORLD 3D MESH';
+        } catch (e) {
+          console.warn('Ion terrain fallback to WGS84 ellipsoid:', e);
+        }
+      }
+
+      // High-performance primitives for markers, routes, and 3D flight altitude stalks
+      stalkPolylines = viewer.scene.primitives.add(new Cesium.PolylineCollection());
+      routePolylines = viewer.scene.primitives.add(new Cesium.PolylineCollection());
+      routeEndpoints = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene }));
+      routeLabels = viewer.scene.primitives.add(new Cesium.LabelCollection({ scene: viewer.scene }));
+      billboardCollection = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene }));
+
+      // Initial camera view over Finland
+      const s = SECTORS.finland;
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(s.lon, s.lat, s.alt),
+        orientation: {
+          heading: Cesium.Math.toRadians(s.heading),
+          pitch: Cesium.Math.toRadians(s.pitch),
+          roll: 0
+        }
+      });
+
+      // Click handler on 3D globe billboards
+      const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+      handler.setInputAction((movement) => {
+        const picked = viewer.scene.pick(movement.position);
+        if (Cesium.defined(picked) && picked.primitive && picked.id && typeof picked.id === 'string') {
+          selectTargetById(picked.id, false);
+        } else if (!appState.cockpitActive) {
+          // Clicking empty globe clears target lock
+          clearSelectedTarget();
+        }
+      }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+      // Setup GLSL Post-Process Shaders
+      initPostProcessShaders();
+
+      // Hook postRender loop for Screen-Space AI Detection Overlay, Orbit, Cockpit & HUD
+      viewer.scene.postRender.addEventListener(onScenePostRender);
+    }
+
+    async function setBaseMap(mode) {
+      if (!viewer) return;
+      document.querySelectorAll('[data-basemap]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.basemap === mode);
+      });
+
+      const layers = viewer.imageryLayers;
+      // Remove base layer (index 0) and replace
+      if (layers.length > 0) {
+        layers.remove(layers.get(0), true);
+      }
+
+      try {
+        let provider;
+        if (mode === 'esri') {
+          provider = await Cesium.ArcGisMapServerImageryProvider.fromUrl(
+            'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
+            { enablePickFeatures: false }
+          );
+        } else if (mode === 'dark') {
+          provider = await Cesium.ArcGisMapServerImageryProvider.fromUrl(
+            'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer',
+            { enablePickFeatures: false }
+          );
+        } else {
+          provider = new Cesium.OpenStreetMapImageryProvider({
+            url: 'https://tile.openstreetmap.org/'
+          });
+        }
+        const base = new Cesium.ImageryLayer(provider);
+        layers.add(base, 0);
+        showToast(`BASEMAP: ${mode.toUpperCase()} ACTIVE`);
+      } catch (e) {
+        console.warn('Basemap switch error:', e);
+      }
+    }
+
+    async function toggle3DTerrain() {
+      if (!viewer) return;
+      appState.terrain3DActive = !appState.terrain3DActive;
+      const btn = document.getElementById('btn-3d-terrain');
+      if (btn) btn.classList.toggle('active', appState.terrain3DActive);
+
+      if (!appState.terrain3DActive) {
+        viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+        document.getElementById('hud-sensor-line2').textContent = 'TERRAIN: WGS84 ELLIPSOID MESH';
+        showToast('TERRAIN: FAST WGS84 ELLIPSOID');
+        return;
+      }
+
+      try {
+        showToast('LOADING 3D QUANTIZED-MESH TERRAIN...');
+        const ionToken = localStorage.getItem('gev_ion_token') || '';
+        let provider;
+        if (ionToken) {
+          provider = await Cesium.CesiumTerrainProvider.fromIonAssetId(1, { requestVertexNormals: true });
+          document.getElementById('hud-sensor-line2').textContent = 'TERRAIN: CESIUM WORLD 3D MESH';
+        } else {
+          provider = await Cesium.CesiumTerrainProvider.fromUrl('https://terrain.reearth.land/cesium-mesh/ellipsoid');
+          document.getElementById('hud-sensor-line2').textContent = 'TERRAIN: RE:EARTH 3D QUANTIZED MESH';
+        }
+        provider.errorEvent.addEventListener((err) => {
+          console.warn('3D Terrain tile notice:', err);
+        });
+        viewer.terrainProvider = provider;
+        showToast('3D TERRAIN MESH ACTIVE');
+      } catch (e) {
+        console.warn('3D terrain error, keeping ellipsoid:', e);
+        appState.terrain3DActive = false;
+        if (btn) btn.classList.remove('active');
+        viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+        showToast('3D TERRAIN UNAVAILABLE — USING WGS84 ELLIPSOID');
+      }
+    }
+
+    async function toggleWeatherRadar() {
+      if (!viewer) return;
+      appState.weatherRadarActive = !appState.weatherRadarActive;
+      document.getElementById('btn-weather-radar').classList.toggle('active', appState.weatherRadarActive);
+
+      if (!appState.weatherRadarActive) {
+        if (weatherRadarLayer) {
+          viewer.imageryLayers.remove(weatherRadarLayer, true);
+          weatherRadarLayer = null;
+        }
+        showToast('WEATHER RADAR OVERLAY OFF');
+        return;
+      }
+
+      try {
+        const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+        const data = await res.json();
+        const past = data?.radar?.past || [];
+        if (past.length > 0) {
+          const latestPath = past[past.length - 1].path;
+          const provider = new Cesium.UrlTemplateImageryProvider({
+            url: `https://tilecache.rainviewer.com${latestPath}/256/{z}/{x}/{y}/2/1_1.png`,
+            maximumLevel: 10,
+            credit: 'RainViewer Live Radar'
+          });
+          weatherRadarLayer = viewer.imageryLayers.addImageryProvider(provider);
+          weatherRadarLayer.alpha = 0.65;
+          showToast('LIVE PRECIPITATION RADAR DRAPED ON 3D GLOBE');
+        }
+      } catch (e) {
+        console.warn('Weather radar error:', e);
+        showToast('RADAR FEED UNAVAILABLE');
+      }
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       3. AUTHENTIC GOD'S EYE VIEW GLSL POST-PROCESS SHADERS
+       ═══════════════════════════════════════════════════════════════════════════ */
+    const shaderStages = {};
+    let sharpenStage = null;
+    const shaderStartTime = performance.now();
+
+    const GLSL_SHARPEN = /* glsl */ `
+      uniform sampler2D colorTexture;
+      uniform float amount;
+      in vec2 v_textureCoordinates;
+      void main() {
+        vec2 uv = v_textureCoordinates;
+        vec2 dims = vec2(textureSize(colorTexture, 0));
+        vec2 texel = 1.0 / dims;
+        vec4 center = texture(colorTexture, uv);
+        vec4 blur = (
+          texture(colorTexture, uv + vec2(-texel.x, -texel.y)) +
+          texture(colorTexture, uv + vec2( 0.0,     -texel.y)) +
+          texture(colorTexture, uv + vec2( texel.x, -texel.y)) +
+          texture(colorTexture, uv + vec2(-texel.x,  0.0))     +
+          center +
+          texture(colorTexture, uv + vec2( texel.x,  0.0))     +
+          texture(colorTexture, uv + vec2(-texel.x,  texel.y)) +
+          texture(colorTexture, uv + vec2( 0.0,      texel.y)) +
+          texture(colorTexture, uv + vec2( texel.x,  texel.y))
+        ) / 9.0;
+        vec4 sharpened = center + (center - blur) * amount;
+        out_FragColor = vec4(clamp(sharpened.rgb, 0.0, 1.0), center.a);
+      }
+    `;
+
+    const GLSL_THERMAL = /* glsl */ `
+      uniform sampler2D colorTexture;
+      uniform float intensity;
+      uniform float time;
+      uniform float sensitivity;
+      uniform float bloom;
+      uniform float mode;
+      uniform float pixelation;
+      uniform float palette;
+      in vec2 v_textureCoordinates;
+
+      vec3 ironbow(float t) {
+        t = clamp(t, 0.0, 1.0);
+        const vec3 c0 = vec3(0.0, 0.0, 0.0);
+        const vec3 c1 = vec3(0.13, 0.0, 0.30);
+        const vec3 c2 = vec3(0.49, 0.0, 0.45);
+        const vec3 c3 = vec3(0.86, 0.10, 0.18);
+        const vec3 c4 = vec3(1.0, 0.55, 0.0);
+        const vec3 c5 = vec3(1.0, 0.91, 0.32);
+        const vec3 c6 = vec3(1.0, 1.0, 1.0);
+        float s = t * 6.0;
+        if (s < 1.0) return mix(c0, c1, s);
+        if (s < 2.0) return mix(c1, c2, s - 1.0);
+        if (s < 3.0) return mix(c2, c3, s - 2.0);
+        if (s < 4.0) return mix(c3, c4, s - 3.0);
+        if (s < 5.0) return mix(c4, c5, s - 4.0);
+        return mix(c5, c6, s - 5.0);
+      }
+
+      float hash(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      float valueNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        vec2 uv = v_textureCoordinates;
+        vec2 dims = vec2(textureSize(colorTexture, 0));
+        vec2 texel = 1.0 / dims;
+
+        vec2 centered = uv * 2.0 - 1.0;
+        centered.x *= dims.x / max(dims.y, 1.0);
+        float radius = length(centered);
+        float lensShading = max(1.0 - radius * radius * 0.14, 0.0);
+
+        float pixSize = mix(1.0, pixelation, intensity);
+        vec2 snappedUV = floor(uv * dims / pixSize) * pixSize / dims;
+        uv = mix(uv, snappedUV, intensity);
+
+        vec4 original = texture(colorTexture, uv);
+        float luma = dot(original.rgb, vec3(0.299, 0.587, 0.114));
+        float sens = mix(0.25, 1.0, sensitivity);
+        float temp = clamp((luma - (0.5 - sens * 0.5)) / sens, 0.0, 1.0);
+
+        float bands = 14.0;
+        float bandLine = abs(fract(temp * bands) - 0.5);
+        float contour = smoothstep(0.03, 0.06, bandLine);
+        temp *= mix(1.0, contour * 0.88 + 0.12, 0.25 * intensity);
+
+        float isBlackHot = step(0.5, mode);
+        float thermal = mix(temp, 1.0 - temp, isBlackHot);
+
+        vec3 mono = vec3(thermal);
+        vec3 iron = ironbow(temp);
+        vec3 thermalColor = mix(mono, iron, palette);
+
+        // Hot-spot bloom sample
+        float bloomSample = 0.0;
+        float bloomWeight = 0.0;
+        for (int y = -2; y <= 2; y++) {
+          for (int x = -2; x <= 2; x++) {
+            vec2 offset = vec2(float(x), float(y)) * texel * 3.0;
+            float sLuma = dot(texture(colorTexture, uv + offset).rgb, vec3(0.299, 0.587, 0.114));
+            float sMapped = clamp((sLuma - (0.5 - sens * 0.5)) / sens, 0.0, 1.0);
+            float sFinal = mix(sMapped, 1.0 - sMapped, isBlackHot);
+            float w = exp(-0.5 * float(x * x + y * y) / 4.0);
+            bloomSample += smoothstep(0.6, 1.0, sFinal) * w;
+            bloomWeight += w;
+          }
+        }
+        thermalColor += (bloomSample / bloomWeight) * bloom * 0.65;
+
+        float n = (valueNoise(uv * 90.0 + vec2(time * 0.4, time * 0.25)) - 0.5) * 0.06 * intensity;
+        thermalColor = clamp((thermalColor + n) * lensShading, 0.0, 1.0);
+
+        out_FragColor = vec4(mix(original.rgb, thermalColor, intensity), 1.0);
+      }
+    `;
+
+    const GLSL_NVG = /* glsl */ `
+      uniform sampler2D colorTexture;
+      uniform float intensity;
+      uniform float time;
+      uniform float gain;
+      uniform float bloom;
+      uniform float scanlineStr;
+      uniform float pixelation;
+      in vec2 v_textureCoordinates;
+
+      float hash(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      void main() {
+        vec2 uv = v_textureCoordinates;
+        vec2 dims = vec2(textureSize(colorTexture, 0));
+        vec2 texel = 1.0 / dims;
+
+        vec2 centered = uv * 2.0 - 1.0;
+        centered.x *= dims.x / max(dims.y, 1.0);
+        float radius = length(centered);
+        float tubeShading = max(1.0 - radius * radius * 0.22, 0.0);
+
+        float pixSize = mix(1.0, pixelation, intensity);
+        vec2 distUV = floor(uv * dims / pixSize) * pixSize / dims;
+        vec4 original = texture(colorTexture, distUV);
+
+        float luma = dot(original.rgb, vec3(0.299, 0.587, 0.114));
+        float gainLevel = mix(0.9, 2.6, gain);
+        float amplified = pow(clamp(luma * gainLevel, 0.0, 1.0), mix(1.15, 0.72, gain));
+
+        float bloomAccum = 0.0;
+        float bloomW = 0.0;
+        for (int y = -2; y <= 2; y++) {
+          for (int x = -2; x <= 2; x++) {
+            vec2 offset = vec2(float(x), float(y)) * texel * 3.5;
+            float sLuma = dot(texture(colorTexture, distUV + offset).rgb, vec3(0.299, 0.587, 0.114));
+            float w = exp(-float(x * x + y * y) / 6.0);
+            bloomAccum += smoothstep(0.4, 0.9, sLuma * gainLevel) * w;
+            bloomW += w;
+          }
+        }
+        float corona = (bloomAccum / bloomW) * bloom * 1.3;
+
+        // P43 phosphor green (530nm)
+        vec3 phosphor = vec3(0.16, 1.0, 0.24);
+        vec3 nvgColor = phosphor * (amplified + corona);
+
+        // Scintillation sparkle noise
+        float sparkle = (hash(uv * dims + vec2(time * 180.0, time * 290.0)) - 0.5) * 0.14 * gain * intensity;
+        nvgColor += phosphor * sparkle;
+
+        // Scanlines
+        float scanline = sin(distUV.y * dims.y * 1.2 + time * 2.0) * 0.5 + 0.5;
+        nvgColor *= 1.0 - pow(scanline, 2.2) * scanlineStr * 0.16 * intensity;
+        nvgColor *= tubeShading;
+
+        out_FragColor = vec4(mix(original.rgb, clamp(nvgColor, 0.0, 1.0), intensity), 1.0);
+      }
+    `;
+
+    const GLSL_RETRO = /* glsl */ `
+      uniform sampler2D colorTexture;
+      uniform float intensity;
+      uniform float pixelation;
+      uniform float instability;
+      uniform float time;
+      in vec2 v_textureCoordinates;
+
+      float hash(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      void main() {
+        vec2 uv = v_textureCoordinates;
+        vec2 dims = vec2(textureSize(colorTexture, 0));
+
+        float lineY = floor(uv.y * dims.y);
+        float jitterSeed = hash(vec2(lineY, floor(time * 8.0)));
+        float jitterActive = step(0.96 - instability * 0.04, jitterSeed);
+        float jitterAmount = (hash(vec2(lineY * 7.0, floor(time * 12.0))) - 0.5) * 0.008 * instability * jitterActive * intensity;
+        vec2 jitteredUV = uv + vec2(jitterAmount, 0.0);
+
+        float pixSize = mix(1.0, pixelation, intensity);
+        vec2 pixelUV = floor(jitteredUV * dims / pixSize) * pixSize / dims;
+
+        vec2 centered = jitteredUV - 0.5;
+        float ca = length(centered) * 0.006 * intensity;
+        float r = texture(colorTexture, pixelUV + centered * ca).r;
+        float g = texture(colorTexture, pixelUV).g;
+        float b = texture(colorTexture, pixelUV - centered * ca).b;
+        vec3 col = vec3(r, g, b);
+
+        float levels = mix(256.0, 12.0, intensity);
+        col = floor(col * levels + 0.5) / levels;
+
+        float scanline = sin(uv.y * dims.y * 1.1 + time * 3.0) * 0.5 + 0.5;
+        col *= mix(1.0, scanline * 0.32 + 0.68, intensity);
+        col *= vec3(1.02, 1.04, 0.92);
+
+        out_FragColor = vec4(mix(texture(colorTexture, uv).rgb, clamp(col, 0.0, 1.0), intensity), 1.0);
+      }
+    `;
+
+    const GLSL_ANIME = /* glsl */ `
+      uniform sampler2D colorTexture;
+      uniform float intensity;
+      in vec2 v_textureCoordinates;
+      void main() {
+        vec2 uv = v_textureCoordinates;
+        vec2 dims = vec2(textureSize(colorTexture, 0));
+        vec2 texel = 1.0 / dims;
+        vec4 color = texture(colorTexture, uv);
+
+        float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
+        float bands = 5.0;
+        float celLuma = floor(luma * bands + 0.5) / bands;
+        vec3 celColor = color.rgb * ((luma > 0.001) ? (celLuma / luma) : 1.0);
+
+        float gray = dot(celColor, vec3(0.299, 0.587, 0.114));
+        vec3 sat = mix(vec3(gray), celColor, 1.65);
+
+        vec3 left  = texture(colorTexture, uv + vec2(-texel.x, 0.0)).rgb;
+        vec3 right = texture(colorTexture, uv + vec2( texel.x, 0.0)).rgb;
+        vec3 up    = texture(colorTexture, uv + vec2(0.0,  texel.y)).rgb;
+        vec3 down  = texture(colorTexture, uv + vec2(0.0, -texel.y)).rgb;
+        float edge = sqrt(dot(right - left, right - left) + dot(up - down, up - down));
+        float outline = 1.0 - smoothstep(0.06, 0.24, edge) * 0.65;
+
+        out_FragColor = vec4(mix(color.rgb, clamp(sat * outline * vec3(1.03, 1.0, 0.95), 0.0, 1.0), intensity), 1.0);
+      }
+    `;
+
+    const GLSL_NOIR = /* glsl */ `
+      uniform sampler2D colorTexture;
+      uniform float intensity;
+      in vec2 v_textureCoordinates;
+      void main() {
+        vec2 uv = v_textureCoordinates;
+        vec2 dims = vec2(textureSize(colorTexture, 0));
+        vec4 color = texture(colorTexture, uv);
+        float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 contrasted = clamp((vec3(luma) - 0.5) * 2.15 + 0.5, 0.0, 1.0);
+        float grain = (fract(sin(dot(uv * dims, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.06;
+        contrasted += grain;
+        vec2 vigUV = uv * (1.0 - uv);
+        float vig = pow(clamp(vigUV.x * vigUV.y * 16.0, 0.0, 1.0), 0.45);
+        out_FragColor = vec4(mix(color.rgb, clamp(contrasted * vig, 0.0, 1.0), intensity), 1.0);
+      }
+    `;
+
+    function initPostProcessShaders() {
+      const stages = viewer.scene.postProcessStages;
+
+      shaderStages.thermal = stages.add(new Cesium.PostProcessStage({
+        name: 'gev_thermal',
+        fragmentShader: GLSL_THERMAL,
+        uniforms: { intensity: 1.0, time: 0.0, sensitivity: 0.85, bloom: 0.45, mode: 0.0, pixelation: 1.4, palette: 0.0 }
+      }));
+      shaderStages.thermal.enabled = false;
+
+      shaderStages.surveillance = stages.add(new Cesium.PostProcessStage({
+        name: 'gev_nvg',
+        fragmentShader: GLSL_NVG,
+        uniforms: { intensity: 1.0, time: 0.0, gain: 0.55, bloom: 0.35, scanlineStr: 0.80, pixelation: 1.5 }
+      }));
+      shaderStages.surveillance.enabled = false;
+
+      shaderStages.retro = stages.add(new Cesium.PostProcessStage({
+        name: 'gev_crt',
+        fragmentShader: GLSL_RETRO,
+        uniforms: { intensity: 1.0, time: 0.0, pixelation: 2.5, instability: 0.40 }
+      }));
+      shaderStages.retro.enabled = false;
+
+      shaderStages.anime = stages.add(new Cesium.PostProcessStage({
+        name: 'gev_anime',
+        fragmentShader: GLSL_ANIME,
+        uniforms: { intensity: 1.0 }
+      }));
+      shaderStages.anime.enabled = false;
+
+      shaderStages.noir = stages.add(new Cesium.PostProcessStage({
+        name: 'gev_noir',
+        fragmentShader: GLSL_NOIR,
+        uniforms: { intensity: 1.0 }
+      }));
+      shaderStages.noir.enabled = false;
+
+      sharpenStage = stages.add(new Cesium.PostProcessStage({
+        name: 'gev_sharpen',
+        fragmentShader: GLSL_SHARPEN,
+        uniforms: { amount: 0.50 }
+      }));
+      sharpenStage.enabled = true;
+    }
+
+    function setVisualStyle(styleName) {
+      appState.activeStyle = styleName;
+      Object.entries(shaderStages).forEach(([k, stage]) => {
+        stage.enabled = (k === styleName);
+      });
+
+      document.querySelectorAll('.style-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.style === styleName);
+      });
+
+      const labels = {
+        normal: 'NORMAL',
+        retro: 'CRT',
+        surveillance: 'NVG',
+        thermal: 'FLIR',
+        anime: 'ANIME',
+        noir: 'NOIR'
+      };
+      const hudModes = {
+        normal: 'OPTICAL // RGB-3D',
+        retro: 'CRT // PHOSPHOR TERMINAL',
+        surveillance: 'NVG // PVS-14 P43 GREEN',
+        thermal: appState.flirIronbow ? 'FLIR // IRONBOW THERMAL' : (appState.flirBlackHot ? 'FLIR // BLACK-HOT IR' : 'FLIR // WHITE-HOT IR'),
+        anime: 'STYLIZED // CEL-OUTLINE',
+        noir: 'NOIR // HIGH-CONTRAST MONO'
+      };
+
+      const lbl = labels[styleName] || 'NORMAL';
+      document.getElementById('active-style-name').textContent = lbl;
+      document.getElementById('shader-status-mini').textContent = hudModes[styleName];
+      document.getElementById('hud-mode').textContent = hudModes[styleName];
+      document.getElementById('ck-vision-label').textContent = `VISION: ${lbl}`;
+
+      // Tint HUD to match NVG or FLIR when active
+      const hudEl = document.getElementById('intel-hud');
+      if (styleName === 'surveillance') {
+        hudEl.style.setProperty('--hud-color', 'rgba(63, 255, 90, 0.85)');
+        hudEl.style.setProperty('--hud-glow', 'rgba(63, 255, 90, 0.5)');
+      } else if (styleName === 'thermal') {
+        hudEl.style.setProperty('--hud-color', 'rgba(255, 200, 80, 0.88)');
+        hudEl.style.setProperty('--hud-glow', 'rgba(255, 160, 0, 0.5)');
+      } else {
+        hudEl.style.setProperty('--hud-color', 'rgba(0, 255, 255, 0.72)');
+        hudEl.style.setProperty('--hud-glow', 'rgba(0, 255, 255, 0.42)');
+      }
+      showToast(`SENSOR MODE: ${hudModes[styleName]}`);
+    }
+
+    function cycleStyleNext() {
+      const order = ['normal', 'retro', 'surveillance', 'thermal', 'anime', 'noir'];
+      const idx = (order.indexOf(appState.activeStyle) + 1) % order.length;
+      setVisualStyle(order[idx]);
+    }
+
+    function updateShaderUniform(stageName, uniformName, value, labelId) {
+      const num = parseFloat(value);
+      if (labelId) document.getElementById(labelId).textContent = num.toFixed(2);
+      if (shaderStages[stageName]) {
+        shaderStages[stageName].uniforms[uniformName] = num;
+      }
+    }
+
+    function toggleFlirPolarity() {
+      appState.flirBlackHot = !appState.flirBlackHot;
+      if (shaderStages.thermal) {
+        shaderStages.thermal.uniforms.mode = appState.flirBlackHot ? 1.0 : 0.0;
+      }
+      document.getElementById('btn-flir-polarity').textContent = appState.flirBlackHot ? 'BLACK-HOT' : 'WHITE-HOT';
+      if (appState.activeStyle !== 'thermal') setVisualStyle('thermal');
+    }
+
+    function toggleFlirIronbow() {
+      appState.flirIronbow = !appState.flirIronbow;
+      if (shaderStages.thermal) {
+        shaderStages.thermal.uniforms.palette = appState.flirIronbow ? 1.0 : 0.0;
+      }
+      document.getElementById('btn-flir-ironbow').textContent = appState.flirIronbow ? 'ON (PREDATOR)' : 'OFF (MONO)';
+      if (appState.activeStyle !== 'thermal') setVisualStyle('thermal');
+    }
+
+    function updateSharpenAmount(val) {
+      const num = parseFloat(val);
+      document.getElementById('val-sharpen').textContent = num.toFixed(2);
+      if (sharpenStage) {
+        sharpenStage.enabled = num > 0.02;
+        sharpenStage.uniforms.amount = num;
+      }
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       4. TACTICAL SPRITE GENERATOR & 3D BILLBOARD SYNC
+       ═══════════════════════════════════════════════════════════════════════════ */
+    const spriteCache = new Map();
+
+    function getTacticalSprite(type, colorHex, badgeText = '', headingDeg = 0, isSelected = false) {
+      const roundedHdg = type === 'flight' || type === 'marine' ? Math.round((Number(headingDeg) || 0) / 10) * 10 : 0;
+      const key = `${type}|${colorHex}|${badgeText}|${roundedHdg}|${isSelected ? 1 : 0}`;
+      if (spriteCache.has(key)) return spriteCache.get(key);
+
+      const size = isSelected ? 44 : 34;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+      const cx = size / 2;
+      const cy = size / 2;
+
+      if (isSelected) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(3, 3, size - 6, size - 6);
+      }
+
+      if (type === 'flight') {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((roundedHdg * Math.PI) / 180);
+        ctx.fillStyle = colorHex;
+        ctx.shadowColor = colorHex;
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.moveTo(0, -12);
+        ctx.lineTo(3, -3);
+        ctx.lineTo(11, 2);
+        ctx.lineTo(11, 5);
+        ctx.lineTo(3, 3);
+        ctx.lineTo(2, 9);
+        ctx.lineTo(5, 11);
+        ctx.lineTo(-5, 11);
+        ctx.lineTo(-2, 9);
+        ctx.lineTo(-3, 3);
+        ctx.lineTo(-11, 5);
+        ctx.lineTo(-11, 2);
+        ctx.lineTo(-3, -3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else if (type === 'marine') {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((roundedHdg * Math.PI) / 180);
+        ctx.fillStyle = colorHex;
+        ctx.strokeStyle = '#061018';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(6, 8);
+        ctx.lineTo(0, 5);
+        ctx.lineTo(-6, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        // Tactical Pill / Circle Badge for Rail, Bus, Road, CCTV
+        const r = isSelected ? 13 : 11;
+        ctx.fillStyle = 'rgba(8, 14, 22, 0.92)';
+        ctx.strokeStyle = colorHex;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 9px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(badgeText).slice(0, 4), cx, cy + 0.5);
+      }
+
+      const dataUrl = c.toDataURL();
+      if (spriteCache.size > 1500) {
+        const firstKey = spriteCache.keys().next().value;
+        spriteCache.delete(firstKey);
+      }
+      spriteCache.set(key, dataUrl);
+      return dataUrl;
+    }
+
+    function isLayerVisible(itemType) {
+      const m = appState.layerMode;
+      if (m === 'all') return true;
+      if (m === 'rail' && (itemType === 'rail' || itemType === 'hsl')) return true;
+      return m === itemType;
+    }
+
+    function syncAllBillboards() {
+      if (!billboardCollection) return;
+
+      const activeIds = new Set();
+      stalkPolylines.removeAll();
+
+      const selItem = appState.selectedId ? appState.entityMap.get(appState.selectedId) : null;
+      const selBusLine = (selItem && selItem.type === 'bus' && selItem.line) ? selItem.line : null;
+      const dimmedColor = new Cesium.Color(0.55, 0.58, 0.62, 0.18);
+
+      const upsert = (item, colorHex, badgeText, altMeters = 15) => {
+        if (!item.lat || !item.lon) return;
+        activeIds.add(item.id);
+        appState.entityMap.set(item.id, item);
+
+        const visible = isLayerVisible(item.type);
+        const isSel = appState.selectedId === item.id;
+        const isLineMatch = Boolean(selBusLine && item.type === 'bus' && item.line === selBusLine);
+        const isHighlighted = isSel || isLineMatch;
+        const bbColor = (appState.selectedId && !isHighlighted) ? dimmedColor : Cesium.Color.WHITE;
+        const pos = Cesium.Cartesian3.fromDegrees(item.lon, item.lat, altMeters);
+        const img = getTacticalSprite(item.type, colorHex, badgeText, item.heading || 0, isSel);
+
+        let bb = billboardMap.get(item.id);
+        if (!bb) {
+          bb = billboardCollection.add({
+            id: item.id,
+            position: pos,
+            image: img,
+            color: bbColor,
+            show: visible,
+            verticalOrigin: Cesium.VerticalOrigin.CENTER,
+            horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+            scaleByDistance: new Cesium.NearFarScalar(5000, 1.15, 1800000, 0.55),
+            disableDepthTestDistance: Number.POSITIVE_INFINITY
+          });
+          billboardMap.set(item.id, bb);
+        } else {
+          bb.position = pos;
+          bb.image = img;
+          bb.color = bbColor;
+          bb.show = visible;
+        }
+
+        // Draw 3D altitude drop-stalk for airborne aircraft
+        if (visible && item.type === 'flight' && altMeters > 100) {
+          const stalkCol = isSel ? '#00f2ff' : (appState.selectedId ? 'rgba(255, 174, 0, 0.06)' : 'rgba(255, 174, 0, 0.28)');
+          stalkPolylines.add({
+            positions: [
+              Cesium.Cartesian3.fromDegrees(item.lon, item.lat, 0),
+              pos
+            ],
+            width: isSel ? 2.0 : 1.0,
+            material: Cesium.Material.fromType('Color', {
+              color: Cesium.Color.fromCssColorString(stalkCol)
+            })
+          });
+        }
+      };
+
+      // 1. Flights (True 3D altitude!)
+      appState.flightPlanes.forEach(f => {
+        upsert(f, f.onGround ? '#8b949e' : '#ffae00', f.callsign, Math.max(25, f.alt || 0));
+      });
+
+      // 2. Marine AIS Vessels
+      appState.marineVessels.forEach(v => {
+        const col = v.category === 'Cargo' ? '#00f2ff' : v.category === 'Commercial' ? '#3fb950' : '#a371f7';
+        upsert(v, col, '', 10);
+      });
+
+      // 3. Rail Trains & HSL Metro/Tram
+      appState.railTrains.forEach(t => {
+        const col = t.category === 'cargo' ? '#ffa500' : t.category === 'metro' ? '#a371f7' : '#2f81f7';
+        upsert(t, col, t.trainNumber, 18);
+      });
+      Object.values(appState.hslVehicles).forEach(h => {
+        const col = h.mode === 'metro' ? '#af52de' : '#3fb950';
+        upsert(h, col, h.line, 18);
+      });
+
+      // 4. Nationwide Buses (including OnniBus Scheduled & Commercial Regional)
+      Object.values(appState.busVehicles).forEach(b => {
+        const col = b.region === 'onnibus' ? '#e4002b' : (b.isTrunk ? '#ff6319' : b.region === 'foli' ? '#fdb913' : '#00a8ff');
+        upsert(b, col, b.line, 15);
+      });
+
+      // 5. Road Maintenance
+      appState.roadVehicles.forEach(r => {
+        upsert(r, '#ffa500', '🚜', 18);
+      });
+
+      // 6. Road Weather Cameras (CCTV)
+      appState.cctvStations.forEach(c => {
+        upsert(c, '#3fb950', 'CAM', 22);
+      });
+
+      // Prune removed entities
+      for (const [id, bb] of billboardMap.entries()) {
+        if (!activeIds.has(id)) {
+          billboardCollection.remove(bb);
+          billboardMap.delete(id);
+          appState.entityMap.delete(id);
+        }
+      }
+
+      updateLayerCounts();
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       5. SCREEN-SPACE AI DETECTION BOUNDING BOXES & TACTICAL HUD RENDER LOOP
+       ═══════════════════════════════════════════════════════════════════════════ */
+    const overlayCanvas = document.getElementById('world-overlay-canvas');
+    const overlayCtx = overlayCanvas.getContext('2d');
+    let lastFpsTime = performance.now();
+    let frameCounter = 0;
+
+    function resizeOverlayCanvas() {
+      if (overlayCanvas.width !== window.innerWidth || overlayCanvas.height !== window.innerHeight) {
+        overlayCanvas.width = window.innerWidth;
+        overlayCanvas.height = window.innerHeight;
+      }
+    }
+    window.addEventListener('resize', resizeOverlayCanvas);
+    resizeOverlayCanvas();
+
+    // Approximate WGS84 Lat/Lon -> MGRS Grid String for HUD
+    function formatMgrsApprox(lat, lon) {
+      const zone = Math.floor((lon + 180) / 6) + 1;
+      const bands = "CDEFGHJKLMNPQRSTUVWX";
+      const bandIdx = Math.min(Math.max(Math.floor((lat + 80) / 8), 0), bands.length - 1);
+      const band = bands[bandIdx];
+      const easting = Math.floor(((lon - ((zone - 1) * 6 - 180)) * 111320 * Math.cos(lat * Math.PI / 180)) % 100000);
+      const northing = Math.floor((lat * 110574) % 100000);
+      const eStr = String((easting + 100000) % 100000).padStart(5, '0');
+      const nStr = String((northing + 100000) % 100000).padStart(5, '0');
+      return `${zone}${band} LG ${eStr} ${nStr}`;
+    }
+
+    function onScenePostRender() {
+      if (!viewer) return;
+      const now = performance.now();
+      const elapsedSec = (now - shaderStartTime) / 1000.0;
+
+      // 1. Advance animated GLSL shader clocks
+      if (shaderStages.thermal?.enabled) shaderStages.thermal.uniforms.time = elapsedSec;
+      if (shaderStages.surveillance?.enabled) shaderStages.surveillance.uniforms.time = elapsedSec;
+      if (shaderStages.retro?.enabled) shaderStages.retro.uniforms.time = elapsedSec;
+
+      // 2. FPS Counter
+      frameCounter++;
+      if (now - lastFpsTime >= 1000) {
+        document.getElementById('fps-readout').textContent = `${frameCounter} FPS`;
+        frameCounter = 0;
+        lastFpsTime = now;
+      }
+
+      // 3. Camera Orbit or First-Person Cockpit Tracking
+      if (appState.cockpitActive && appState.selectedId) {
+        updateCockpitCameraLock();
+      } else if (appState.orbitActive) {
+        viewer.camera.rotateRight(0.0022);
+      }
+
+      // 4. Update Tactical Intelligence HUD Readouts
+      if (appState.hudVisible) {
+        const carto = viewer.camera.positionCartographic;
+        if (carto) {
+          const lat = Cesium.Math.toDegrees(carto.latitude);
+          const lon = Cesium.Math.toDegrees(carto.longitude);
+          const altKm = (carto.height / 1000).toFixed(1);
+          const gsd = Math.max(0.05, (carto.height * 0.00042)).toFixed(2);
+          const pitchDeg = Math.round(Cesium.Math.toDegrees(viewer.camera.pitch));
+          const hdgDeg = Math.round(Cesium.Math.toDegrees(viewer.camera.heading)) % 360;
+          const onaDeg = Math.abs(90 + pitchDeg).toFixed(1);
+
+          document.getElementById('hud-mgrs').textContent = `MGRS: ${formatMgrsApprox(lat, lon)}`;
+          document.getElementById('hud-latlon').textContent = `LAT ${lat.toFixed(4)}° N // LON ${lon.toFixed(4)}° E`;
+          document.getElementById('hud-gsd').textContent = `GSD: ${gsd} M // FOV 45.0°`;
+          document.getElementById('hud-alt').textContent = `ALT: ${altKm} KM // PITCH ${pitchDeg}°`;
+          document.getElementById('hud-ona').textContent = `ONA: ${onaDeg}° // AZ: ${String(hdgDeg).padStart(3, '0')}°`;
+        }
+        document.getElementById('hud-timestamp').textContent = new Date().toISOString().slice(11, 19) + ' UTC';
+      }
+
+      // 5. Render Screen-Space AI Detection Bounding Boxes
+      resizeOverlayCanvas();
+      overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+      if (appState.detectionMode === 'OFF' && !appState.selectedId) return;
+
+      const maxBoxes = appState.detectionMode === 'DENSE' ? 65 : (appState.detectionMode === 'SPARSE' ? 20 : 1);
+      let drawn = 0;
+      const camPos = viewer.camera.positionWC;
+      const occluder = new Cesium.EllipsoidalOccluder(Cesium.Ellipsoid.WGS84, camPos);
+
+      // Always draw selected target first, then nearby visible targets
+      const candidates = [];
+      if (appState.selectedId && appState.entityMap.has(appState.selectedId)) {
+        candidates.push(appState.entityMap.get(appState.selectedId));
+      }
+      if (appState.detectionMode !== 'OFF') {
+        for (const item of appState.entityMap.values()) {
+          if (item.id === appState.selectedId) continue;
+          if (!isLayerVisible(item.type)) continue;
+          candidates.push(item);
+          if (candidates.length > 260) break;
+        }
+      }
+
+      overlayCtx.font = '600 9px "JetBrains Mono", monospace';
+
+      for (let i = 0; i < candidates.length; i++) {
+        if (drawn >= maxBoxes) break;
+        const item = candidates[i];
+        const alt = item.type === 'flight' ? Math.max(25, item.alt || 0) : 18;
+        const worldPos = Cesium.Cartesian3.fromDegrees(item.lon, item.lat, alt);
+
+        // Skip points on the far side of the Earth
+        if (!occluder.isPointVisible(worldPos)) continue;
+
+        const winPos = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, worldPos);
+        if (!winPos) continue;
+        if (winPos.x < 40 || winPos.x > overlayCanvas.width - 40 || winPos.y < 50 || winPos.y > overlayCanvas.height - 90) continue;
+
+        const isSel = item.id === appState.selectedId;
+        const boxSize = isSel ? 34 : 22;
+        const half = boxSize / 2;
+        const x = Math.round(winPos.x);
+        const y = Math.round(winPos.y);
+
+        const colorMap = {
+          flight: '#ffae00',
+          marine: '#00f2ff',
+          rail: '#2f81f7',
+          hsl: '#a371f7',
+          bus: '#00a8ff',
+          road: '#ffa500',
+          cctv: '#3fb950'
+        };
+        const strokeCol = isSel ? '#ffffff' : (colorMap[item.type] || '#00d4ff');
+
+        overlayCtx.globalAlpha = (appState.selectedId && !isSel) ? 0.16 : 1.0;
+        overlayCtx.strokeStyle = strokeCol;
+        overlayCtx.lineWidth = isSel ? 1.8 : 1.1;
+
+        // Draw corner brackets around target
+        const cLen = isSel ? 9 : 6;
+        overlayCtx.beginPath();
+        // Top-Left
+        overlayCtx.moveTo(x - half, y - half + cLen);
+        overlayCtx.lineTo(x - half, y - half);
+        overlayCtx.lineTo(x - half + cLen, y - half);
+        // Top-Right
+        overlayCtx.moveTo(x + half - cLen, y - half);
+        overlayCtx.lineTo(x + half, y - half);
+        overlayCtx.lineTo(x + half, y - half + cLen);
+        // Bottom-Left
+        overlayCtx.moveTo(x - half, y + half - cLen);
+        overlayCtx.lineTo(x - half, y + half);
+        overlayCtx.lineTo(x - half + cLen, y + half);
+        // Bottom-Right
+        overlayCtx.moveTo(x + half - cLen, y + half);
+        overlayCtx.lineTo(x + half, y + half);
+        overlayCtx.lineTo(x + half, y + half - cLen);
+        overlayCtx.stroke();
+
+        // Label readout
+        const tag = getEntityShortLabel(item);
+        overlayCtx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        const textW = overlayCtx.measureText(tag).width + 6;
+        overlayCtx.fillRect(x + half + 4, y - 7, textW, 13);
+        overlayCtx.fillStyle = strokeCol;
+        overlayCtx.fillText(tag, x + half + 7, y + 3);
+
+        drawn++;
+      }
+    }
+
+    function getEntityShortLabel(item) {
+      if (item.type === 'flight') return `${item.callsign} · ${item.alt}m`;
+      if (item.type === 'marine') return `${item.name.slice(0, 12)} · ${item.speed}km/h`;
+      if (item.type === 'rail') return `TRN #${item.trainNumber} · ${item.speed}km/h`;
+      if (item.type === 'hsl') return `${item.mode.toUpperCase()} ${item.line}`;
+      if (item.type === 'bus') return `BUS ${item.line}`;
+      if (item.type === 'road') return `MAINT ${item.primaryTask.slice(0, 10)}`;
+      if (item.type === 'cctv') return `CCTV ${item.name.slice(0, 12)}`;
+      return item.id;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       6. TARGET LOCK, 3D ROUTES, NEARBY CONTACTS & 1ST-PERSON COCKPIT VIEW
+       ═══════════════════════════════════════════════════════════════════════════ */
+    function selectTargetById(id, flyTo = false) {
+      const item = appState.entityMap.get(id);
+      if (!item) return;
+
+      appState.selectedId = id;
+      syncAllBillboards();
+      drawTarget3DRoute(item);
+
+      if (item.type === 'cctv') {
+        openCctvInspector(item);
+      } else {
+        closeCctvCard();
+        renderTargetInspectorCard(item);
+      }
+
+      if (flyTo && !appState.cockpitActive) {
+        flyToSelectedTarget();
+      }
+      renderEntityList();
+    }
+
+    function clearSelectedTarget() {
+      if (appState.cockpitActive) exitCockpitView();
+      appState.selectedId = null;
+      if (routePolylines) routePolylines.removeAll();
+      if (routeEndpoints) routeEndpoints.removeAll();
+      if (routeLabels) routeLabels.removeAll();
+      document.getElementById('target-card').classList.remove('active');
+      document.getElementById('cockpit-entry-readout').hidden = true;
+      document.getElementById('hud-target-readout').textContent = 'TARGET: NONE LOCKED';
+      closeCctvCard();
+      syncAllBillboards();
+      renderEntityList();
+    }
+
+    function flyToSelectedTarget() {
+      const item = appState.entityMap.get(appState.selectedId);
+      if (!item || !viewer) return;
+      const baseAlt = item.type === 'flight' ? Math.max(2500, (item.alt || 1000) + 3500) : 8500;
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(item.lon, item.lat - 0.04, baseAlt),
+        orientation: {
+          heading: Cesium.Math.toRadians(0),
+          pitch: Cesium.Math.toRadians(-45),
+          roll: 0
+        },
+        duration: 1.2
+      });
+    }
+
+    function bearingDeg(lat1, lon1, lat2, lon2) {
+      const toRad = d => (d * Math.PI) / 180, toDeg = r => (r * 180) / Math.PI;
+      const p1 = toRad(lat1), p2 = toRad(lat2), dl = toRad(lon2 - lon1);
+      const y = Math.sin(dl) * Math.cos(p2);
+      const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    function offsetLatLon(lat, lon, km, brg) {
+      const b = (brg * Math.PI) / 180;
+      const dLat = (km / 111.32) * Math.cos(b);
+      const dLon = (km / (111.32 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)))) * Math.sin(b);
+      return [lat + dLat, lon + dLon];
+    }
+
+    function getRingSprite(colorHex) {
+      const key = 'ring|' + colorHex;
+      if (spriteCache.has(key)) return spriteCache.get(key);
+      const c = document.createElement('canvas');
+      c.width = 28; c.height = 28;
+      const ctx = c.getContext('2d');
+      ctx.strokeStyle = colorHex;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(14, 14, 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = colorHex + '33';
+      ctx.fill();
+      const url = c.toDataURL();
+      spriteCache.set(key, url);
+      return url;
+    }
+
+    function splitPolylineAtPoint(pts, lat, lon) {
+      if (!pts || pts.length < 2) return { travelled: [[lat, lon]], remaining: [[lat, lon]] };
+      let bestIdx = 0, bestDist = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const d = haversineKm(lat, lon, pts[i][0], pts[i][1]);
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      return {
+        travelled: pts.slice(0, bestIdx + 1).concat([[lat, lon]]),
+        remaining: [[lat, lon]].concat(pts.slice(bestIdx))
+      };
+    }
+
+    function add3DRouteVisual(travelledPts, remainingPts, altM, solidHex, origLabel, destLabel, etaStr) {
+      if (!routePolylines) return;
+      routePolylines.removeAll();
+      if (routeEndpoints) routeEndpoints.removeAll();
+      if (routeLabels) routeLabels.removeAll();
+
+      // 1. Travelled Path: Solid 3D glowing line
+      if (travelledPts && travelledPts.length >= 2) {
+        routePolylines.add({
+          positions: travelledPts.map(p => Cesium.Cartesian3.fromDegrees(p[1], p[0], altM)),
+          width: 4.0,
+          material: Cesium.Material.fromType('Color', { color: Cesium.Color.fromCssColorString(solidHex) })
+        });
+      }
+
+      // 2. Remaining Path to Destination: Dotted/Dashed 3D line
+      if (remainingPts && remainingPts.length >= 2) {
+        routePolylines.add({
+          positions: remainingPts.map(p => Cesium.Cartesian3.fromDegrees(p[1], p[0], altM)),
+          width: 3.0,
+          material: Cesium.Material.fromType('PolylineDash', {
+            color: Cesium.Color.fromCssColorString('#ffae00'),
+            dashLength: 16.0
+          })
+        });
+      }
+
+      // 3. Green Origin Ring & Label
+      if (travelledPts && travelledPts.length >= 1 && routeEndpoints && routeLabels) {
+        const o = travelledPts[0];
+        const posO = Cesium.Cartesian3.fromDegrees(o[1], o[0], altM + 20);
+        routeEndpoints.add({ position: posO, image: getRingSprite('#3fb950'), disableDepthTestDistance: Number.POSITIVE_INFINITY });
+        routeLabels.add({
+          position: posO,
+          text: `▲ ${origLabel || 'ORIGIN'}`,
+          font: '700 11px "JetBrains Mono", monospace',
+          fillColor: Cesium.Color.fromCssColorString('#3fb950'),
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString('rgba(6, 12, 20, 0.85)'),
+          pixelOffset: new Cesium.Cartesian2(0, -20),
+          horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        });
+      }
+
+      // 4. Amber Destination Ring & ETA Label
+      if (remainingPts && remainingPts.length >= 1 && routeEndpoints && routeLabels) {
+        const d = remainingPts[remainingPts.length - 1];
+        const posD = Cesium.Cartesian3.fromDegrees(d[1], d[0], altM + 20);
+        routeEndpoints.add({ position: posD, image: getRingSprite('#ffae00'), disableDepthTestDistance: Number.POSITIVE_INFINITY });
+        const etaTxt = etaStr && etaStr !== 'N/A' ? ` • ETA ${etaStr}` : '';
+        routeLabels.add({
+          position: posD,
+          text: `🎯 ${destLabel || 'DEST'}${etaTxt}`,
+          font: '700 11px "JetBrains Mono", monospace',
+          fillColor: Cesium.Color.fromCssColorString('#ffae00'),
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString('rgba(6, 12, 20, 0.85)'),
+          pixelOffset: new Cesium.Cartesian2(0, -20),
+          horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        });
+      }
+    }
+
+    function drawTarget3DRoute(item) {
+      if (!routePolylines || !item) return;
+
+      if (item.type === 'marine' && item.originLat && item.destLat) {
+        add3DRouteVisual(
+          [[item.originLat, item.originLon], [item.lat, item.lon]],
+          [[item.lat, item.lon], [item.destLat, item.destLon]],
+          25, '#00f2ff', item.origin, item.destination, item.eta
+        );
+      } else if (item.type === 'rail') {
+        let travelled, remaining;
+        if (item.stops && item.stops.length >= 2) {
+          const sp = splitPolylineAtPoint(item.stops, item.lat, item.lon);
+          travelled = sp.travelled; remaining = sp.remaining;
+        } else {
+          travelled = item.originLat ? [[item.originLat, item.originLon], [item.lat, item.lon]] : [[item.lat, item.lon]];
+          remaining = item.destLat ? [[item.lat, item.lon], [item.destLat, item.destLon]] : [[item.lat, item.lon]];
+        }
+        add3DRouteVisual(travelled, remaining, 35, '#2f81f7', item.origin, item.destination, item.eta);
+      } else if (item.type === 'bus' && item.region === 'onnibus' && item.path && item.remainingPath) {
+        add3DRouteVisual(item.path, item.remainingPath, 35, '#e4002b', item.origin, item.destination, item.eta);
+      } else if (item.type === 'flight') {
+        const hdg = Number(item.heading) || 0;
+        const alt = Math.max(60, item.alt || 1000);
+        const origPt = offsetLatLon(item.lat, item.lon, 90, (hdg + 180) % 360);
+        const destPt = offsetLatLon(item.lat, item.lon, 130, hdg);
+        add3DRouteVisual([origPt, [item.lat, item.lon]], [[item.lat, item.lon], destPt], alt, '#00f2ff', 'INBOUND', `HDG ${hdg}°`, `${item.speed} km/h`);
+      } else {
+        const hdg = Number(item.heading) || 0;
+        const travelled = (item.path && item.path.length >= 2) ? item.path : [offsetLatLon(item.lat, item.lon, 1.5, (hdg + 180) % 360), [item.lat, item.lon]];
+        const destPt = offsetLatLon(item.lat, item.lon, 4.5, hdg);
+        const col = item.type === 'road' ? '#ffa500' : '#00a8ff';
+        add3DRouteVisual(travelled, [[item.lat, item.lon], destPt], 30, col, item.origin || item.cityName || 'ORIGIN', item.destination || item.domain || 'DEST', item.eta || 'LIVE');
+      }
+    }
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return 12742 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function renderTargetInspectorCard(item) {
+      const card = document.getElementById('target-card');
+      card.classList.add('active');
+
+      const cockpitReadoutBtn = document.getElementById('cockpit-entry-readout');
+      cockpitReadoutBtn.hidden = false;
+
+      if (item.type === 'flight') {
+        document.getElementById('tc-title').textContent = `✈️ ${item.callsign} (${item.icao24.toUpperCase()})`;
+        document.getElementById('tc-sub').textContent = `ADS-B Transponder • ${item.country}`;
+        document.getElementById('tc-speed').textContent = `${item.speed} km/h (${Math.round(item.speed / 1.852)} kts)`;
+        document.getElementById('tc-heading').textContent = `${item.heading}°`;
+        document.getElementById('tc-extra1-label').textContent = 'BARO ALTITUDE';
+        document.getElementById('tc-extra1-val').textContent = `${item.alt} m (${Math.round(item.alt * 3.28084)} ft)`;
+        document.getElementById('tc-extra2-label').textContent = 'FLIGHT STATUS';
+        document.getElementById('tc-extra2-val').textContent = item.onGround ? 'ON GROUND' : 'AIRBORNE';
+        document.getElementById('tc-cockpit-btn-text').textContent = 'ENTER COCKPIT [C]';
+        document.getElementById('cockpit-entry-label').textContent = `ENTER COCKPIT: ${item.callsign} [C]`;
+        document.getElementById('hud-target-readout').textContent = `LOCK: ${item.callsign} // ALT ${item.alt}M // ${item.speed}KM/H`;
+      } else if (item.type === 'marine') {
+        document.getElementById('tc-title').textContent = `🚢 ${item.name}`;
+        document.getElementById('tc-sub').textContent = `${item.shipType} • MMSI ${item.mmsi}`;
+        document.getElementById('tc-speed').textContent = `${item.speed} km/h (${item.sog || 0} kts)`;
+        document.getElementById('tc-heading').textContent = `${item.heading}°`;
+        document.getElementById('tc-extra1-label').textContent = 'ROUTE';
+        document.getElementById('tc-extra1-val').textContent = `${item.origin} → ${item.destination}`;
+        document.getElementById('tc-extra2-label').textContent = 'EST. ARRIVAL (ETA)';
+        document.getElementById('tc-extra2-val').textContent = item.eta || 'N/A';
+        document.getElementById('tc-cockpit-btn-text').textContent = 'BRIDGE VIEW [C]';
+        document.getElementById('cockpit-entry-label').textContent = `ENTER BRIDGE: ${item.name} [C]`;
+        document.getElementById('hud-target-readout').textContent = `LOCK: ${item.name} // DEST ${item.destination}`;
+      } else if (item.type === 'rail') {
+        document.getElementById('tc-title').textContent = `🚆 Train #${item.trainNumber}`;
+        document.getElementById('tc-sub').textContent = `${item.trainType} • Operator: ${item.operator}`;
+        document.getElementById('tc-speed').textContent = `${item.speed} km/h`;
+        document.getElementById('tc-heading').textContent = `TRACK LOCK`;
+        document.getElementById('tc-extra1-label').textContent = 'ORIGIN → DEST';
+        document.getElementById('tc-extra1-val').textContent = `${item.origin} → ${item.destination}`;
+        document.getElementById('tc-extra2-label').textContent = 'CATEGORY';
+        document.getElementById('tc-extra2-val').textContent = item.category.toUpperCase();
+        document.getElementById('tc-cockpit-btn-text').textContent = 'CAB VIEW [C]';
+        document.getElementById('hud-target-readout').textContent = `LOCK: TRAIN #${item.trainNumber} // ${item.speed}KM/H`;
+      } else {
+        document.getElementById('tc-title').textContent = item.route || item.primaryTask || item.id;
+        document.getElementById('tc-sub').textContent = item.operator || item.domain || 'Live Unit';
+        document.getElementById('tc-speed').textContent = `${item.speed || 0} km/h`;
+        document.getElementById('tc-heading').textContent = `${item.heading || 0}°`;
+        document.getElementById('tc-extra1-label').textContent = 'SECTOR';
+        document.getElementById('tc-extra1-val').textContent = item.cityName || item.region || 'FINLAND';
+        document.getElementById('tc-extra2-label').textContent = 'STATUS';
+        document.getElementById('tc-extra2-val').textContent = item.delayStr || 'ACTIVE';
+        document.getElementById('tc-cockpit-btn-text').textContent = 'FOLLOW VIEW [C]';
+        document.getElementById('hud-target-readout').textContent = `LOCK: ${item.id.toUpperCase()}`;
+      }
+
+      // Compute Nearby Contacts within 150 km
+      const nearby = [];
+      for (const other of appState.entityMap.values()) {
+        if (other.id === item.id) continue;
+        const dKm = haversineKm(item.lat, item.lon, other.lat, other.lon);
+        if (dKm <= 150) {
+          nearby.push({ item: other, dist: dKm });
+        }
+      }
+      nearby.sort((a, b) => a.dist - b.dist);
+      const topContacts = nearby.slice(0, 6);
+
+      const contactsEl = document.getElementById('tc-contacts-list');
+      if (topContacts.length === 0) {
+        contactsEl.innerHTML = `<div style="font-size:9px; color:var(--text-secondary);">No proximate contacts within 150 km.</div>`;
+      } else {
+        contactsEl.innerHTML = topContacts.map(c => `
+          <div class="contact-row" onclick="selectTargetById('${c.item.id}', true)">
+            <span>${getEntityShortLabel(c.item)}</span>
+            <span style="color:var(--accent)">${c.dist.toFixed(1)} KM</span>
+          </div>
+        `).join('');
+      }
+    }
+
+    let cctvCurrentStationId = '';
+    let cctvCurrentPresetLabel = '';
+    let cctvHistoryFrames = [];
+    let cctvHistoryIdx = 0;
+    let cctvPlayTimer = null;
+    const cctvHistoryCache = new Map();
+
+    function stopCctvPlayback() {
+      if (cctvPlayTimer) { clearInterval(cctvPlayTimer); cctvPlayTimer = null; }
+      const btn = document.getElementById('cctv-play-btn');
+      if (btn) btn.textContent = '▶ PLAY';
+    }
+
+    function renderCctvHistoryFrame(idx) {
+      if (!cctvHistoryFrames.length) return;
+      const clamped = Math.max(0, Math.min(cctvHistoryFrames.length - 1, idx));
+      cctvHistoryIdx = clamped;
+      const frame = cctvHistoryFrames[clamped];
+      const isLatest = clamped === cctvHistoryFrames.length - 1;
+
+      const slider = document.getElementById('cctv-history-slider');
+      if (slider) { slider.max = Math.max(0, cctvHistoryFrames.length - 1); slider.value = clamped; }
+
+      const d = frame.lastModified ? new Date(frame.lastModified) : null;
+      const timeStr = (d && !isNaN(d)) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+      const hhmm = (d && !isNaN(d)) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+      const img = document.getElementById('cctv-image');
+      if (img && frame.imageUrl) img.src = frame.imageUrl;
+
+      const tag = document.getElementById('cctv-preset-label');
+      if (tag) {
+        tag.textContent = isLatest ? `${cctvCurrentPresetLabel} • LIVE` : `${cctvCurrentPresetLabel} • HIST ${hhmm}`;
+        tag.style.color = isLatest ? '#3fb950' : '#ffae00';
+      }
+      document.getElementById('cctv-history-info').textContent = isLatest ? `LATEST: ${timeStr}` : `ARCHIVE: ${timeStr}`;
+      document.getElementById('cctv-history-counter').textContent = `${clamped + 1}/${cctvHistoryFrames.length}`;
+      document.getElementById('cctv-live-btn')?.classList.toggle('active', isLatest);
+    }
+
+    async function loadCctvHistory(stationId, presetId) {
+      stopCctvPlayback();
+      document.getElementById('cctv-history-info').textContent = 'LOADING 24H ARCHIVE...';
+      document.getElementById('cctv-history-counter').textContent = '-/-';
+      try {
+        let data = cctvHistoryCache.get(stationId);
+        if (!data) {
+          const res = await fetch(`https://tie.digitraffic.fi/api/weathercam/v1/stations/${encodeURIComponent(stationId)}/history?_t=${Date.now()}`);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          data = await res.json();
+          cctvHistoryCache.set(stationId, data);
+        }
+        const p = (data.presets || []).find(x => x.id === presetId) || (data.presets || [])[0];
+        cctvHistoryFrames = (p?.history || []).slice().sort((a, b) => new Date(a.lastModified) - new Date(b.lastModified));
+        if (cctvHistoryFrames.length > 0) {
+          renderCctvHistoryFrame(cctvHistoryFrames.length - 1);
+        } else {
+          document.getElementById('cctv-history-info').textContent = 'NO ARCHIVE AVAILABLE';
+        }
+      } catch (e) {
+        cctvHistoryFrames = [];
+        document.getElementById('cctv-history-info').textContent = 'ARCHIVE UNAVAILABLE';
+      }
+    }
+
+    function seekCctvHistory(idx) { stopCctvPlayback(); renderCctvHistoryFrame(idx); }
+    function stepCctvHistory(delta) { stopCctvPlayback(); renderCctvHistoryFrame(cctvHistoryIdx + delta); }
+    function jumpCctvLive() { stopCctvPlayback(); if (cctvHistoryFrames.length) renderCctvHistoryFrame(cctvHistoryFrames.length - 1); }
+    function toggleCctvPlayback() {
+      if (!cctvHistoryFrames.length) return;
+      if (cctvPlayTimer) { stopCctvPlayback(); return; }
+      if (cctvHistoryIdx >= cctvHistoryFrames.length - 1) cctvHistoryIdx = Math.max(0, cctvHistoryFrames.length - 36);
+      document.getElementById('cctv-play-btn').textContent = '⏸ PAUSE';
+      cctvPlayTimer = setInterval(() => {
+        const next = cctvHistoryIdx + 1;
+        cctvHistoryIdx = next >= cctvHistoryFrames.length ? Math.max(0, cctvHistoryFrames.length - 36) : next;
+        renderCctvHistoryFrame(cctvHistoryIdx);
+      }, 420);
+    }
+
+    function openCctvInspector(cam) {
+      document.getElementById('target-card').classList.remove('active');
+      const card = document.getElementById('cctv-card');
+      card.classList.add('active');
+      cctvCurrentStationId = cam.stationId;
+      document.getElementById('cctv-title').textContent = `📷 ${cam.name}`;
+      document.getElementById('cctv-sub').textContent = `Station ${cam.stationId} • Lat ${cam.lat.toFixed(3)}, Lon ${cam.lon.toFixed(3)}`;
+
+      const presets = cam.presets || [];
+      const first = presets[0];
+      if (first) {
+        cctvCurrentPresetLabel = first.presentationName || first.id;
+        document.getElementById('cctv-image').src = `${first.imageUrl}?_t=${Date.now()}`;
+        document.getElementById('cctv-preset-label').textContent = `${cctvCurrentPresetLabel} • LIVE`;
+        loadCctvHistory(cam.stationId, first.id);
+      }
+
+      const row = document.getElementById('cctv-presets-row');
+      row.innerHTML = presets.map((p, idx) => `
+        <button class="loc-pill ${idx === 0 ? 'active' : ''}" onclick="switchCctvPreset('${p.imageUrl}', '${p.id}', '${(p.presentationName || p.id).replace(/'/g, '')}', this)">
+          ${p.presentationName || ('CAM ' + (idx + 1))}
+        </button>
+      `).join('');
+    }
+
+    function switchCctvPreset(url, presetId, label, btnEl) {
+      cctvCurrentPresetLabel = label;
+      document.getElementById('cctv-image').src = `${url}?_t=${Date.now()}`;
+      document.getElementById('cctv-preset-label').textContent = `${label} • LIVE`;
+      btnEl.parentElement.querySelectorAll('.loc-pill').forEach(b => b.classList.remove('active'));
+      btnEl.classList.add('active');
+      loadCctvHistory(cctvCurrentStationId, presetId);
+    }
+
+    function toggleCctvExpand() {
+      const card = document.getElementById('cctv-card');
+      const btn = document.getElementById('cctv-expand-btn');
+      if (!card) return;
+      const isExp = card.classList.toggle('expanded');
+      if (btn) btn.textContent = isExp ? '⤡' : '⤢';
+    }
+
+    function closeCctvCard() {
+      stopCctvPlayback();
+      const card = document.getElementById('cctv-card');
+      const btn = document.getElementById('cctv-expand-btn');
+      if (card) {
+        card.classList.remove('active');
+        card.classList.remove('expanded');
+      }
+      if (btn) btn.textContent = '⤢';
+    }
+
+    // First-Person Cockpit / Ship Bridge View
+    function enterCockpitView() {
+      if (!appState.selectedId) {
+        // Pick first airborne flight if none selected
+        const firstFlight = appState.flightPlanes.find(f => !f.onGround) || appState.flightPlanes[0];
+        if (firstFlight) appState.selectedId = firstFlight.id;
+        else return;
+      }
+      appState.cockpitActive = true;
+      appState.orbitActive = false;
+      document.getElementById('cockpit-hud').classList.add('active');
+      document.getElementById('left-drawer').classList.add('collapsed');
+      updateCockpitCameraLock();
+      showToast('FIRST-PERSON VISOR ENGAGED — PRESS [ESC] TO EXIT');
+    }
+
+    function exitCockpitView() {
+      appState.cockpitActive = false;
+      document.getElementById('cockpit-hud').classList.remove('active');
+      document.getElementById('left-drawer').classList.remove('collapsed');
+      if (appState.selectedId) {
+        flyToSelectedTarget();
+      }
+    }
+
+    function updateCockpitCameraLock() {
+      const item = appState.entityMap.get(appState.selectedId);
+      if (!item || !viewer) return;
+
+      const spdKmh = item.speed || 0;
+      const spdKts = Math.round(spdKmh / 1.852);
+      const altM = item.type === 'flight' ? Math.max(35, item.alt || 500) : 28;
+      const altFt = Math.round(altM * 3.28084);
+      const hdg = typeof item.heading === 'number' ? item.heading : 0;
+      const pitchDeg = item.type === 'flight' ? -6 : -3;
+
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(item.lon, item.lat, altM),
+        orientation: {
+          heading: Cesium.Math.toRadians(hdg),
+          pitch: Cesium.Math.toRadians(pitchDeg),
+          roll: 0
+        }
+      });
+
+      document.getElementById('ck-mode-kicker').textContent =
+        item.type === 'marine' ? 'SHIP BRIDGE VISOR // AIS LOCK' :
+        item.type === 'flight' ? 'AIRCRAFT COCKPIT // ADS-B LOCK' : 'CAB VISOR // TELEMETRY LOCK';
+      document.getElementById('ck-callsign').textContent = item.callsign || item.name || (`#${item.trainNumber || item.line || item.id}`);
+      document.getElementById('ck-meta').textContent = `HDG ${hdg}° // LAT ${item.lat.toFixed(3)}° LON ${item.lon.toFixed(3)}°`;
+
+      document.getElementById('ck-spd-cur').textContent = `${spdKmh} KM/H`;
+      document.getElementById('ck-spd-high').textContent = `${spdKmh + 20}`;
+      document.getElementById('ck-spd-low').textContent = `${Math.max(0, spdKmh - 20)}`;
+      document.getElementById('ck-spd-knots').textContent = `${spdKts} KTS`;
+
+      document.getElementById('ck-alt-cur').textContent = `${altM} M`;
+      document.getElementById('ck-alt-high').textContent = `${altM + 100}`;
+      document.getElementById('ck-alt-low').textContent = `${Math.max(0, altM - 100)}`;
+      document.getElementById('ck-alt-ft').textContent = `${altFt} FT`;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       7. LIVE DATA FETCHERS (RAIL, BUS, ROAD, MARINE, FLIGHT, CCTV)
+       ═══════════════════════════════════════════════════════════════════════════ */
+    // A. Rail Infrastructure & Live Trains
+    async function loadRailInfrastructure() {
+      try {
+        const res = await fetch("https://rata.digitraffic.fi/infra-api/latest/radat.geojson?srsName=crs:84");
+        if (!res.ok || !viewer) return;
+        const geojson = await res.json();
+        railGeoJsonSource = await Cesium.GeoJsonDataSource.load(geojson, {
+          stroke: Cesium.Color.fromCssColorString('rgba(0, 212, 255, 0.55)'),
+          strokeWidth: 2,
+          clampToGround: true
+        });
+        viewer.dataSources.add(railGeoJsonSource);
+      } catch (e) {
+        console.warn("Rail GeoJSON notice:", e);
+      }
+    }
+
+    async function fetchRailMetadata() {
+      try {
+        const [stRes, trRes] = await Promise.allSettled([
+          fetch("https://rata.digitraffic.fi/api/v1/metadata/stations"),
+          fetch("https://rata.digitraffic.fi/api/v1/live-trains")
+        ]);
+        if (stRes.status === "fulfilled" && stRes.value.ok) {
+          const stations = await stRes.value.json();
+          stations.forEach(s => {
+            appState.stations[s.stationShortCode] = s.stationName;
+            if (s.latitude && s.longitude) {
+              appState.stationCoords[s.stationShortCode] = { lat: s.latitude, lon: s.longitude };
+            }
+          });
+        }
+        if (trRes.status === "fulfilled" && trRes.value.ok) {
+          const trains = await trRes.value.json();
+          const meta = {};
+          trains.forEach(t => {
+            const tNum = String(t.trainNumber);
+            const rows = t.timeTableRows || [];
+            const originCode = rows[0]?.stationShortCode;
+            const destCode = rows[rows.length - 1]?.stationShortCode;
+            const stops = [];
+            const seen = new Set();
+            rows.forEach(r => {
+              const sc = r.stationShortCode;
+              if (!sc || seen.has(sc)) return;
+              const c = appState.stationCoords[sc];
+              if (c) { seen.add(sc); stops.push([c.lat, c.lon]); }
+            });
+            const lastRow = rows[rows.length - 1];
+            const rawEta = lastRow?.liveEstimateTime || lastRow?.scheduledTime || "";
+            let etaStr = "N/A";
+            if (rawEta) {
+              try { const d = new Date(rawEta); if (!isNaN(d)) etaStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (e) {}
+            }
+            meta[tNum] = {
+              origin: appState.stations[originCode] || originCode || "Finland",
+              destination: appState.stations[destCode] || destCode || "Finland",
+              originLat: appState.stationCoords[originCode]?.lat,
+              originLon: appState.stationCoords[originCode]?.lon,
+              destLat: appState.stationCoords[destCode]?.lat,
+              destLon: appState.stationCoords[destCode]?.lon,
+              stops,
+              eta: etaStr,
+              trainType: t.trainType || "Train",
+              trainCategory: t.trainCategory || "Long-distance",
+              commuterLineID: t.commuterLineID || "",
+              operatorShortCode: t.operatorShortCode || "VR"
+            };
+          });
+          appState.trainMetadata = meta;
+        }
+      } catch (e) {}
+    }
+
+    async function fetchRailLocations() {
+      try {
+        const res = await fetch("https://rata.digitraffic.fi/api/v1/train-locations/latest");
+        if (!res.ok) return;
+        const data = await res.json();
+        appState.railTrains = data.map(train => {
+          const tNum = String(train.trainNumber);
+          const meta = appState.trainMetadata[tNum] || {};
+          let cat = meta.trainCategory || "Unknown";
+          let displayCat = "train";
+          if (cat === "Commuter") displayCat = "metro";
+          else if (cat === "Cargo") displayCat = "cargo";
+          return {
+            id: 'train-' + tNum,
+            type: 'rail',
+            trainNumber: train.trainNumber,
+            origin: meta.origin || "Finland",
+            destination: meta.destination || "Finland",
+            originLat: meta.originLat,
+            originLon: meta.originLon,
+            destLat: meta.destLat,
+            destLon: meta.destLon,
+            stops: meta.stops || [],
+            eta: meta.eta || "N/A",
+            trainType: meta.trainType || "IC",
+            category: displayCat,
+            speed: train.speed || 0,
+            operator: meta.operatorShortCode || "VR",
+            commuterLineID: meta.commuterLineID || "",
+            lat: train.location?.coordinates?.[1],
+            lon: train.location?.coordinates?.[0]
+          };
+        }).filter(t => t.lat && t.lon);
+        syncAllBillboards();
+        renderUI();
+      } catch (e) {}
+    }
+
+    // B. HSL & Nationwide Digitransit MQTT + Turku Föli SIRI
+    function decodeVarint(bytes, pos) {
+      let res = 0, shift = 0;
+      while (pos < bytes.length) {
+        const b = bytes[pos++];
+        res |= (b & 0x7f) << shift;
+        shift += 7;
+        if (!(b & 0x80)) break;
+      }
+      return [res, pos];
+    }
+
+    function decodeGtfsRtPosition(input) {
+      try {
+        const bytes = input instanceof Uint8Array ? input : new Uint8Array(input.buffer || input);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let pos = 0, lat = null, lon = null, bearing = null, speed = null;
+        while (pos < bytes.length) {
+          const tagWire = bytes[pos++];
+          const wire = tagWire & 7, tag = tagWire >> 3;
+          if (wire === 2) {
+            const [len, newPos] = decodeVarint(bytes, pos);
+            pos = newPos;
+            const end = pos + len;
+            if (tag === 2) {
+              while (pos < end) {
+                const tW = bytes[pos++];
+                const w = tW & 7, t = tW >> 3;
+                if (w === 2) {
+                  const [l2, p2] = decodeVarint(bytes, pos);
+                  pos = p2;
+                  const end2 = pos + l2;
+                  if (t === 4) {
+                    while (pos < end2) {
+                      const tW2 = bytes[pos++];
+                      const w2 = tW2 & 7, t2 = tW2 >> 3;
+                      if (w2 === 2) {
+                        const [l3, p3] = decodeVarint(bytes, pos);
+                        pos = p3;
+                        const end3 = pos + l3;
+                        if (t2 === 2) {
+                          while (pos < end3) {
+                            const tW3 = bytes[pos++];
+                            const w3 = tW3 & 7, t3 = tW3 >> 3;
+                            if (w3 === 5) {
+                              const val = view.getFloat32(pos, true);
+                              pos += 4;
+                              if (t3 === 1) lat = val;
+                              else if (t3 === 2) lon = val;
+                              else if (t3 === 3) bearing = val;
+                              else if (t3 === 4) speed = val;
+                            } else { pos = end3; break; }
+                          }
+                        } else pos = end3;
+                      } else if (w2 === 0) { const [, p] = decodeVarint(bytes, pos); pos = p; }
+                      else pos = end2;
+                    }
+                  } else pos = end2;
+                } else if (w === 0) { const [, p] = decodeVarint(bytes, pos); pos = p; }
+                else pos = end;
+              }
+            } else pos = end;
+          } else if (wire === 0) { const [, p] = decodeVarint(bytes, pos); pos = p; }
+          else break;
+        }
+        return { lat, lon, bearing, speed };
+      } catch (e) { return null; }
+    }
+
+    function initHslMqtt() {
+      try {
+        const client = new Paho.MQTT.Client("mqtt.hsl.fi", 443, "/", "gev-hsl-" + Math.random().toString(36).slice(2, 9));
+        client.onMessageArrived = (message) => {
+          try {
+            const payload = JSON.parse(message.payloadString);
+            const vp = payload.VP;
+            if (!vp || !vp.lat || !vp.long) return;
+            const topicParts = message.destinationName.split('/');
+            const mode = topicParts.includes('bus') ? 'bus' : topicParts.includes('tram') ? 'tram' : topicParts.includes('metro') ? 'metro' : 'bus';
+            const headsign = topicParts[11] ? decodeURIComponent(topicParts[11]).replace(/_/g, ' ') : '';
+            const line = vp.desi || "HSL";
+            const speed = Math.round((vp.spd || 0) * 3.6);
+
+            if (mode === 'bus') {
+              const id = `hsl-bus-${vp.veh}`;
+              const existing = appState.busVehicles[id];
+              const path = existing?.path ? existing.path : [];
+              path.push([vp.lat, vp.long]);
+              if (path.length > 20) path.shift();
+              appState.busVehicles[id] = {
+                id, type: 'bus', region: 'hsl', cityName: 'Helsinki (HSL)',
+                isTrunk: CONFIG.trunkLines.includes(line), line, veh: vp.veh,
+                route: `Line ${line}${headsign ? ' → ' + headsign : ''}`,
+                operator: 'HSL Helsinki', speed, lat: vp.lat, lon: vp.long,
+                heading: vp.hdg || 0, path, timestamp: Date.now()
+              };
+            } else {
+              const id = `hsl-${vp.veh}`;
+              appState.hslVehicles[id] = {
+                id, type: 'hsl', mode, veh: vp.veh, line,
+                route: `${mode.toUpperCase()} ${line}${headsign ? ' → ' + headsign : ''}`,
+                speed, lat: vp.lat, lon: vp.long, timestamp: Date.now()
+              };
+            }
+          } catch (e) {}
+        };
+        client.connect({
+          useSSL: true, timeout: 10, keepAliveInterval: 30, cleanSession: true,
+          onSuccess: () => {
+            client.subscribe("/hfp/v2/journey/ongoing/vp/metro/#");
+            client.subscribe("/hfp/v2/journey/ongoing/vp/tram/#");
+            client.subscribe("/hfp/v2/journey/ongoing/vp/bus/#");
+          }
+        });
+      } catch (e) {}
+    }
+
+    function initDigitransitMqtt() {
+      try {
+        const client = new Paho.MQTT.Client("mqtt.digitransit.fi", 443, "/", "gev-dt-" + Math.random().toString(36).slice(2, 9));
+        client.onMessageArrived = (message) => {
+          try {
+            const topicParts = message.destinationName.split('/');
+            if (topicParts.length < 4) return;
+            const cityKey = (topicParts[3] || '').toLowerCase();
+            if (cityKey === 'digitraffic' || cityKey === 'foli') return;
+            const pos = decodeGtfsRtPosition(message.payloadBytes);
+            if (!pos || !pos.lat || !pos.lon || pos.lat < 59 || pos.lat > 71) return;
+            const nonEmpty = topicParts.filter(Boolean);
+            const line = nonEmpty[4] || 'BUS';
+            const vehId = nonEmpty[10] || nonEmpty[9] || nonEmpty[8] || '1';
+            const id = `dt-${cityKey}-${vehId}`;
+            const cityName = CONFIG.cityNames[cityKey] || cityKey.toUpperCase();
+            appState.busVehicles[id] = {
+              id, type: 'bus', region: cityKey, cityName,
+              isTrunk: false, line, veh: vehId,
+              route: `Line ${line} (${cityName})`, operator: cityName,
+              speed: pos.speed ? Math.round(pos.speed * 3.6) : 0,
+              lat: pos.lat, lon: pos.lon, heading: pos.bearing || 0,
+              timestamp: Date.now()
+            };
+          } catch (e) {}
+        };
+        client.connect({
+          useSSL: true, timeout: 10, keepAliveInterval: 30, cleanSession: true,
+          onSuccess: () => {
+            ["tampere", "OULU", "LINKKI", "Lahti", "Kuopio", "Joensuu", "Vaasa", "Lappeenranta", "Rovaniemi", "Hameenlinna", "Kotka", "Kouvola", "Pori", "Mikkeli", "Kajaani", "Salo", "Korsisaari", "IngvesSvanback"].forEach(c => {
+              client.subscribe(`/gtfsrt/vp/${c}/#`);
+            });
+          }
+        });
+      } catch (e) {}
+    }
+
+    async function fetchFoliBuses() {
+      try {
+        const res = await fetch("https://data.foli.fi/siri/vm");
+        if (!res.ok) return;
+        const json = await res.json();
+        const vehicles = json.result?.vehicles || {};
+        const now = Date.now();
+        Object.values(vehicles).forEach(v => {
+          if (!v.latitude || !v.longitude) return;
+          const line = v.publishedlinename || v.lineref || "Föli";
+          const id = `foli-bus-${v.vehicleref}`;
+          appState.busVehicles[id] = {
+            id, type: 'bus', region: 'foli', cityName: 'Turku (Föli)',
+            isTrunk: false, line, veh: v.vehicleref,
+            route: `Line ${line}: ${v.originname || 'Turku'} → ${v.destinationname || ''}`,
+            operator: 'Föli Turku', speed: 0, lat: v.latitude, lon: v.longitude, heading: 0, timestamp: now
+          };
+        });
+        syncAllBillboards();
+      } catch (e) {}
+    }
+
+    // B2. OnniBus MEGA & FLEX Schedule-Interpolated Highway Engine
+    const ONNIBUS_ROUTES = [
+      { line: "M1", origin: "Helsinki", destination: "Turku", durationMin: 130, intervalMin: 60, firstMin: 360, lastMin: 1410,
+        waypoints: [[60.1695,24.9331],[60.2055,24.6559],[60.2486,24.0653],[60.3833,23.1333],[60.4150,22.7100],[60.4518,22.2666]] },
+      { line: "M2", origin: "Helsinki", destination: "Pori", durationMin: 205, intervalMin: 120, firstMin: 420, lastMin: 1320,
+        waypoints: [[60.1695,24.9331],[60.3510,24.4400],[60.5380,24.1980],[60.8140,23.6210],[61.1760,22.6990],[61.3150,22.1420],[61.4851,21.7974]] },
+      { line: "M3", origin: "Helsinki", destination: "Vaasa", durationMin: 360, intervalMin: 120, firstMin: 390, lastMin: 1380,
+        waypoints: [[60.1695,24.9331],[60.6310,24.8590],[60.9959,24.4643],[61.4978,23.7610],[61.8000,23.1400],[62.0100,23.0250],[62.4900,22.7600],[62.7877,22.8400],[63.0951,21.6165]] },
+      { line: "M4", origin: "Helsinki", destination: "Oulu", durationMin: 480, intervalMin: 150, firstMin: 330, lastMin: 1440,
+        waypoints: [[60.1695,24.9331],[60.4670,25.0920],[60.9827,25.6612],[61.2030,26.0320],[61.7100,25.6200],[62.2426,25.7473],[62.5500,25.7200],[63.0760,25.8600],[63.6800,25.9800],[63.9780,25.7600],[64.4500,25.5600],[65.0121,25.4651]] },
+      { line: "M4N", origin: "Oulu", destination: "Rovaniemi", durationMin: 165, intervalMin: 180, firstMin: 480, lastMin: 1320,
+        waypoints: [[65.0121,25.4651],[65.3240,25.3740],[65.7364,24.5637],[65.9800,24.9800],[66.2200,25.3500],[66.5039,25.7294]] },
+      { line: "M5", origin: "Helsinki", destination: "Kuopio", durationMin: 315, intervalMin: 120, firstMin: 400, lastMin: 1350,
+        waypoints: [[60.1695,24.9331],[60.9827,25.6612],[61.2030,26.0320],[61.6886,27.2723],[62.0120,27.6400],[62.3150,27.8730],[62.6100,27.7600],[62.8924,27.6770]] },
+      { line: "M6", origin: "Helsinki", destination: "Joensuu", durationMin: 355, intervalMin: 150, firstMin: 420, lastMin: 1320,
+        waypoints: [[60.1695,24.9331],[60.3932,25.6651],[60.8679,26.7042],[61.0587,28.1887],[61.1930,28.7760],[61.5500,29.5000],[62.0800,29.9500],[62.6010,29.7636]] },
+      { line: "M7", origin: "Helsinki", destination: "Kotka", durationMin: 110, intervalMin: 90, firstMin: 420, lastMin: 1350,
+        waypoints: [[60.1695,24.9331],[60.3932,25.6651],[60.4566,26.2251],[60.4664,26.9458]] },
+      { line: "M8", origin: "Turku", destination: "Oulu", durationMin: 495, intervalMin: 180, firstMin: 450, lastMin: 1260,
+        waypoints: [[60.4518,22.2666],[60.8550,21.8400],[61.1272,21.5113],[61.4851,21.7974],[62.2740,21.3770],[62.6500,21.4200],[63.0951,21.6165],[63.6700,22.7000],[63.8385,23.1307],[64.2600,23.9500],[64.6840,24.4790],[65.0121,25.4651]] },
+      { line: "M9", origin: "Turku", destination: "Kuopio", durationMin: 375, intervalMin: 150, firstMin: 420, lastMin: 1290,
+        waypoints: [[60.4518,22.2666],[60.8500,23.0580],[61.4978,23.7610],[61.6900,24.5100],[61.8640,25.1900],[62.2426,25.7473],[62.6250,27.1220],[62.8924,27.6770]] },
+      { line: "F10", origin: "Turku", destination: "Lahti", durationMin: 195, intervalMin: 150, firstMin: 450, lastMin: 1290,
+        waypoints: [[60.4518,22.2666],[60.8140,23.6210],[60.9959,24.4643],[60.9827,25.6612]] },
+      { line: "F40", origin: "Oulu", destination: "Kuopio", durationMin: 245, intervalMin: 180, firstMin: 450, lastMin: 1260,
+        waypoints: [[65.0121,25.4651],[64.6800,26.6000],[64.2222,27.7278],[63.5592,27.1907],[62.8924,27.6770]] }
+    ];
+
+    function sampleOnniBusPolyline(pts, t) {
+      const clamped = Math.max(0, Math.min(1, t));
+      const cum = [0];
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) {
+        total += haversineKm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+        cum.push(total);
+      }
+      const target = clamped * total;
+      let segIdx = 0;
+      while (segIdx < cum.length - 2 && cum[segIdx + 1] < target) segIdx++;
+      const segLen = Math.max(1e-6, cum[segIdx + 1] - cum[segIdx]);
+      const localT = (target - cum[segIdx]) / segLen;
+      const p0 = pts[segIdx], p1 = pts[segIdx + 1];
+      const lat = p0[0] + (p1[0] - p0[0]) * localT;
+      const lon = p0[1] + (p1[1] - p0[1]) * localT;
+      const heading = Math.round(bearingDeg(p0[0], p0[1], p1[0], p1[1]));
+      return {
+        lat, lon, heading, totalKm: total,
+        travelled: pts.slice(0, segIdx + 1).concat([[lat, lon]]),
+        remaining: [[lat, lon]].concat(pts.slice(segIdx + 1))
+      };
+    }
+
+    function updateOnniBusVehicles() {
+      const now = new Date();
+      const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+      const activeIds = new Set();
+
+      ONNIBUS_ROUTES.forEach(rt => {
+        [0, 1].forEach(dir => {
+          const pts = dir === 0 ? rt.waypoints : rt.waypoints.slice().reverse();
+          const origName = dir === 0 ? rt.origin : rt.destination;
+          const destName = dir === 0 ? rt.destination : rt.origin;
+          const dirOffset = dir === 0 ? 0 : Math.round(rt.intervalMin * 0.45);
+          for (let dep = rt.firstMin + dirOffset - 1440; dep <= rt.lastMin + 120; dep += rt.intervalMin) {
+            const elapsed = nowMin - dep;
+            if (elapsed >= 0 && elapsed <= rt.durationMin) {
+              const frac = elapsed / rt.durationMin;
+              const s = sampleOnniBusPolyline(pts, frac);
+              const depMod = ((dep % 1440) + 1440) % 1440;
+              const arrMod = ((dep + rt.durationMin) % 1440 + 1440) % 1440;
+              const fmt = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+              const id = `onnibus-${rt.line}-${dir}-${Math.round(depMod)}`;
+              activeIds.add(id);
+              const spd = Math.min(98, Math.max(45, Math.round(s.totalKm / (rt.durationMin / 60))));
+              appState.busVehicles[id] = {
+                id, type: 'bus', region: 'onnibus', cityName: 'OnniBus (Scheduled)', isScheduled: true,
+                line: rt.line, veh: `${rt.line}-${dir === 0 ? 'N' : 'S'}`,
+                route: `OnniBus ${rt.line}: ${origName} → ${destName}`,
+                operator: 'OnniBus MEGA/FLEX (Scheduled)',
+                origin: origName, destination: destName, eta: `${fmt(arrMod)} (Sched.)`,
+                speed: spd, lat: s.lat, lon: s.lon, heading: s.heading,
+                path: s.travelled, remainingPath: s.remaining, timestamp: Date.now()
+              };
+            }
+          }
+        });
+      });
+
+      Object.keys(appState.busVehicles).forEach(id => {
+        if (id.startsWith('onnibus-') && !activeIds.has(id)) delete appState.busVehicles[id];
+      });
+      if (appState.selectedId && appState.selectedId.startsWith('onnibus-')) {
+        const sel = appState.busVehicles[appState.selectedId];
+        if (sel) drawTarget3DRoute(sel);
+      }
+    }
+
+    // C. Road Maintenance Vehicles
+    async function fetchRoadData() {
+      try {
+        const res = await fetch("https://tie.digitraffic.fi/api/maintenance/v1/tracking/routes/latest");
+        if (!res.ok) return;
+        const json = await res.json();
+        const vehicles = [];
+        (json.features || []).forEach(feat => {
+          const geom = feat.geometry;
+          const props = feat.properties || {};
+          if (geom?.type === "Point" && geom.coordinates?.length >= 2) {
+            const rawTasks = props.tasks || [];
+            const readableTasks = rawTasks.map(t => CONFIG.taskLabels[t] || t.replace(/_/g, ' '));
+            vehicles.push({
+              id: 'road-' + (props.id || Math.random()),
+              type: 'road',
+              vehicleId: props.id,
+              lat: geom.coordinates[1],
+              lon: geom.coordinates[0],
+              domain: props.domain || "State Roads",
+              tasks: readableTasks,
+              primaryTask: readableTasks[0] || "Road Maintenance",
+              speed: 45
+            });
+          }
+        });
+        appState.roadVehicles = vehicles;
+        syncAllBillboards();
+        renderUI();
+      } catch (e) {}
+    }
+
+    // D. Marine AIS Vessels & Port Calls
+    async function fetchMarineMetadata() {
+      try {
+        const res = await fetch("https://meri.digitraffic.fi/api/ais/v1/vessels");
+        if (!res.ok) return;
+        const vessels = await res.json();
+        const meta = {};
+        vessels.forEach(v => {
+          const mmsi = String(v.mmsi);
+          const code = v.shipType || 0;
+          let cat = "Other";
+          if (code >= 70 && code <= 89) cat = "Cargo";
+          else if ((code >= 60 && code <= 69) || code === 40 || code === 50) cat = "Commercial";
+          meta[mmsi] = {
+            name: (v.name || "Unknown Vessel").trim() || "Vessel " + mmsi,
+            shipType: code >= 70 && code <= 79 ? "Cargo" : code >= 80 && code <= 89 ? "Tanker" : code >= 60 && code <= 69 ? "Passenger" : "Vessel",
+            category: cat,
+            destination: (v.destination || "").trim()
+          };
+        });
+        appState.marineMetadata = meta;
+      } catch (e) {}
+    }
+
+    function resolveNearestPort(lat, lon) {
+      let best = MARINE_PORTS.FIHEL, minD = Infinity;
+      Object.values(MARINE_PORTS).forEach(p => {
+        const d = haversineKm(lat, lon, p.lat, p.lon);
+        if (d < minD) { minD = d; best = p; }
+      });
+      return best;
+    }
+
+    async function fetchMarineLocations() {
+      try {
+        const res = await fetch("https://meri.digitraffic.fi/api/ais/v1/locations");
+        if (!res.ok) return;
+        const json = await res.json();
+        const features = json.features || [];
+        appState.marineVessels = features.map(feat => {
+          const props = feat.properties || {};
+          const mmsi = String(props.mmsi);
+          const lat = feat.geometry?.coordinates?.[1];
+          const lon = feat.geometry?.coordinates?.[0];
+          if (!lat || !lon) return null;
+          const meta = appState.marineMetadata[mmsi] || {};
+          const sog = props.sog || 0;
+          const speedKmh = Math.round(sog * 1.852);
+          const heading = (props.heading && props.heading <= 360) ? props.heading : Math.round(props.cog || 0);
+          const origPort = resolveNearestPort(lat, lon);
+          const destPort = MARINE_PORTS.EETLL;
+          return {
+            id: 'marine-' + mmsi,
+            type: 'marine',
+            mmsi,
+            name: meta.name || `MMSI ${mmsi}`,
+            shipType: meta.shipType || 'Vessel',
+            category: meta.category || 'Cargo',
+            speed: speedKmh,
+            sog,
+            heading,
+            origin: origPort.name,
+            originLat: origPort.lat,
+            originLon: origPort.lon,
+            destination: meta.destination || destPort.name,
+            destLat: destPort.lat,
+            destLon: destPort.lon,
+            eta: speedKmh > 2 ? 'ACTIVE TRANSIT' : 'MOORED / PORT',
+            lat,
+            lon
+          };
+        }).filter(Boolean);
+        syncAllBillboards();
+        renderUI();
+      } catch (e) {}
+    }
+
+    // E. Flights (Local flights.json + OpenSky Network + ADSB.lol Fallback)
+    async function fetchFlightData() {
+      let loaded = false;
+      try {
+        const res = await fetch(`./flights.json?_t=${Date.now()}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.states?.length > 0) {
+            appState.flightPlanes = data.states.map(s => ({
+              id: 'flight-' + s[0],
+              type: 'flight',
+              icao24: s[0],
+              callsign: (s[1] || s[0]).trim(),
+              country: s[2] || 'Finland',
+              lon: s[5],
+              lat: s[6],
+              alt: Math.round(s[7] || 0),
+              onGround: Boolean(s[8]),
+              speed: Math.round((s[9] || 0) * 3.6),
+              heading: Math.round(s[10] || 0)
+            })).filter(f => f.lat && f.lon);
+            loaded = true;
+          }
+        }
+      } catch (e) {}
+
+      if (!loaded) {
+        try {
+          const res = await fetch(`https://opensky-network.org/api/states/all?lamin=59.0&lomin=19.0&lamax=70.5&lomax=32.0`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data.states?.length > 0) {
+              appState.flightPlanes = data.states.map(s => ({
+                id: 'flight-' + s[0],
+                type: 'flight',
+                icao24: s[0],
+                callsign: (s[1] || s[0]).trim(),
+                country: s[2] || 'Finland',
+                lon: s[5],
+                lat: s[6],
+                alt: Math.round(s[7] || 0),
+                onGround: Boolean(s[8]),
+                speed: Math.round((s[9] || 0) * 3.6),
+                heading: Math.round(s[10] || 0)
+              })).filter(f => f.lat && f.lon);
+            }
+          }
+        } catch (e) {}
+      }
+      syncAllBillboards();
+      renderUI();
+    }
+
+    // F. Finnish Road Weather Cameras (Digitraffic CCTV)
+    async function fetchWeatherCameras() {
+      try {
+        const res = await fetch("https://tie.digitraffic.fi/api/weathercam/v1/stations");
+        if (!res.ok) return;
+        const json = await res.json();
+        const features = json.features || [];
+        // Sample up to 240 cameras across Finland for smooth globe rendering
+        const step = Math.max(1, Math.floor(features.length / 220));
+        const cams = [];
+        for (let i = 0; i < features.length; i += step) {
+          const f = features[i];
+          const coords = f.geometry?.coordinates;
+          const props = f.properties || {};
+          if (!coords || coords.length < 2) continue;
+          const presets = (props.presets || []).map(p => ({
+            id: p.id,
+            presentationName: p.presentationName || p.id,
+            imageUrl: `https://weathercam.digitraffic.fi/${p.id}.jpg`
+          }));
+          if (presets.length === 0) continue;
+          cams.push({
+            id: 'cctv-' + props.id,
+            type: 'cctv',
+            stationId: props.id,
+            name: (props.names?.fi || props.names?.en || props.name || props.id).replace(/_/g, ' '),
+            lat: coords[1],
+            lon: coords[0],
+            presets
+          });
+        }
+        appState.cctvStations = cams;
+        syncAllBillboards();
+        renderUI();
+      } catch (e) {
+        console.warn("Weathercam fetch notice:", e);
+      }
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       8. UI CONTROLS, ROSTER RENDERING, ANALYTICS CHART & KEYBOARD SHORTCUTS
+       ═══════════════════════════════════════════════════════════════════════════ */
+    let historyChart = null;
+
+    function initChart() {
+      const ctx = document.getElementById('historyChart').getContext('2d');
+      historyChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [{
+            label: 'Active Signals',
+            data: [],
+            borderColor: '#00d4ff',
+            backgroundColor: 'rgba(0, 212, 255, 0.16)',
+            fill: true,
+            tension: 0.35,
+            borderWidth: 2,
+            pointRadius: 2
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#8b949e', maxTicksLimit: 5, font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.05)' } },
+            y: { ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.05)' } }
+          }
+        }
+      });
+    }
+
+    function recordTelemetryHistory() {
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const counts = {
+        flight: appState.flightPlanes.length,
+        marine: appState.marineVessels.length,
+        rail: appState.railTrains.length + Object.keys(appState.hslVehicles).length,
+        bus: Object.keys(appState.busVehicles).length,
+        road: appState.roadVehicles.length,
+        cctv: appState.cctvStations.length
+      };
+      counts.all = counts.flight + counts.marine + counts.rail + counts.bus + counts.road + counts.cctv;
+
+      Object.keys(counts).forEach(k => {
+        const h = appState.history[k];
+        if (!h) return;
+        h.times.push(now);
+        h.counts.push(counts[k]);
+        if (h.times.length > CONFIG.historyMaxPoints) {
+          h.times.shift();
+          h.counts.shift();
+        }
+      });
+
+      if (appState.drawerTab === 'stats') renderAnalyticsTab();
+    }
+
+    function updateLayerCounts() {
+      const cFlight = appState.flightPlanes.length;
+      const cMarine = appState.marineVessels.length;
+      const cRail = appState.railTrains.length + Object.keys(appState.hslVehicles).length;
+      const cBus = Object.keys(appState.busVehicles).length;
+      const cRoad = appState.roadVehicles.length;
+      const cCctv = appState.cctvStations.length;
+      const cAll = cFlight + cMarine + cRail + cBus + cRoad + cCctv;
+
+      document.getElementById('cnt-flight').textContent = cFlight;
+      document.getElementById('cnt-marine').textContent = cMarine;
+      document.getElementById('cnt-rail').textContent = cRail;
+      document.getElementById('cnt-bus').textContent = cBus;
+      document.getElementById('cnt-road').textContent = cRoad;
+      document.getElementById('cnt-cctv').textContent = cCctv;
+      document.getElementById('cnt-all').textContent = cAll;
+      document.getElementById('total-entities-badge').textContent = `${cAll} SIGNALS`;
+      document.getElementById('hud-summary').textContent =
+        `AIR:${cFlight} · AIS:${cMarine} · RAIL:${cRail} · BUS:${cBus} · ROAD:${cRoad} · CCTV:${cCctv}`;
+    }
+
+    function selectLayerMode(mode) {
+      appState.layerMode = mode;
+      document.querySelectorAll('.layer-btn[data-layer]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.layer === mode);
+      });
+      if (railGeoJsonSource) {
+        railGeoJsonSource.show = (mode === 'all' || mode === 'rail');
+      }
+      syncAllBillboards();
+      renderUI();
+    }
+
+    function switchDrawerTab(tab) {
+      appState.drawerTab = tab;
+      document.querySelectorAll('.drawer-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+      });
+      document.getElementById('entity-list-panel').style.display = tab === 'list' ? 'flex' : 'none';
+      document.getElementById('optics-panel').style.display = tab === 'optics' ? 'flex' : 'none';
+      document.getElementById('stats-panel').style.display = tab === 'stats' ? 'flex' : 'none';
+      const aboutEl = document.getElementById('about-panel');
+      if (aboutEl) aboutEl.style.display = tab === 'about' ? 'flex' : 'none';
+      renderUI();
+    }
+
+    function getFilteredEntities() {
+      const q = appState.searchQuery.toLowerCase();
+      const m = appState.layerMode;
+      let list = [];
+
+      if (m === 'all' || m === 'flight') list = list.concat(appState.flightPlanes);
+      if (m === 'all' || m === 'marine') list = list.concat(appState.marineVessels.slice(0, 120));
+      if (m === 'all' || m === 'rail') list = list.concat(appState.railTrains, Object.values(appState.hslVehicles));
+      if (m === 'all' || m === 'bus') list = list.concat(Object.values(appState.busVehicles).slice(0, 150));
+      if (m === 'all' || m === 'road') list = list.concat(appState.roadVehicles);
+      if (m === 'all' || m === 'cctv') list = list.concat(appState.cctvStations);
+
+      if (q) {
+        list = list.filter(item => {
+          const str = `${item.id} ${item.callsign || ''} ${item.name || ''} ${item.trainNumber || ''} ${item.line || ''} ${item.route || ''} ${item.origin || ''} ${item.destination || ''} ${item.primaryTask || ''} ${item.cityName || ''}`.toLowerCase();
+          return str.includes(q);
+        });
+      }
+      return list;
+    }
+
+    function renderEntityList() {
+      const panel = document.getElementById('entity-list-panel');
+      if (!panel || appState.drawerTab !== 'list') return;
+
+      const items = getFilteredEntities().slice(0, 75);
+      if (items.length === 0) {
+        panel.innerHTML = `<div style="text-align:center; padding:24px 10px; font-family:var(--font-mono); font-size:10px; color:var(--text-secondary);">NO SIGNALS MATCH FILTER</div>`;
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      items.forEach(item => {
+        const div = document.createElement('div');
+        div.className = `entity-item ${appState.selectedId === item.id ? 'active' : ''}`;
+
+        let title = '', right = '', sub = '', tags = '';
+        if (item.type === 'flight') {
+          title = `✈️ ${item.callsign}`;
+          right = `${item.speed} km/h`;
+          sub = `${item.country} • ICAO ${item.icao24.toUpperCase()}`;
+          tags = `<span class="meta-tag">ALT ${item.alt}M</span><span class="meta-tag">HDG ${item.heading}°</span>`;
+        } else if (item.type === 'marine') {
+          title = `🚢 ${item.name}`;
+          right = `${item.speed} km/h`;
+          sub = `${item.origin} → ${item.destination}`;
+          tags = `<span class="meta-tag">${item.shipType}</span><span class="meta-tag">MMSI ${item.mmsi}</span>`;
+        } else if (item.type === 'rail') {
+          title = `🚆 Train #${item.trainNumber}`;
+          right = `${item.speed} km/h`;
+          sub = `${item.origin} → ${item.destination}`;
+          tags = `<span class="meta-tag">${item.trainType}</span><span class="meta-tag">${item.operator}</span>`;
+        } else if (item.type === 'hsl') {
+          title = `${item.mode === 'metro' ? '🚇' : '🚋'} ${item.route}`;
+          right = `${item.speed} km/h`;
+          sub = `Helsinki Region • #${item.veh}`;
+          tags = `<span class="meta-tag">HSL LIVE</span>`;
+        } else if (item.type === 'bus') {
+          title = `🚌 ${item.route}`;
+          right = `${item.speed ? item.speed + ' km/h' : 'LIVE'}`;
+          sub = `${item.cityName || item.operator} • #${item.veh}${item.eta ? ' • ETA ' + item.eta : ''}`;
+          const schedTag = item.isScheduled ? `<span class="meta-tag" style="background:rgba(228,0,43,0.25);color:#ff4d6d;">SCHEDULED</span>` : '';
+          tags = `${schedTag}<span class="meta-tag">${item.cityName || 'FINLAND'}</span>`;
+        } else if (item.type === 'road') {
+          title = `🚜 ${item.primaryTask}`;
+          right = `ACTIVE`;
+          sub = `Unit #${item.vehicleId} • ${item.domain}`;
+          tags = (item.tasks || []).slice(0, 2).map(t => `<span class="meta-tag">${t}</span>`).join('');
+        } else if (item.type === 'cctv') {
+          title = `📷 ${item.name}`;
+          right = `${item.presets.length} CAMS`;
+          sub = `Road Weather Camera • ${item.stationId}`;
+          tags = `<span class="meta-tag">LIVE FEED</span>`;
+        }
+
+        div.innerHTML = `
+          <div class="entity-top"><span>${title}</span><span style="color:var(--accent)">${right}</span></div>
+          <div class="entity-sub">${sub}</div>
+          <div class="entity-meta">${tags}</div>
+        `;
+        div.onclick = () => selectTargetById(item.id, true);
+        frag.appendChild(div);
+      });
+
+      panel.replaceChildren(frag);
+    }
+
+    function renderAnalyticsTab() {
+      const cFlight = appState.flightPlanes.length;
+      const cMarine = appState.marineVessels.length;
+      const cRail = appState.railTrains.length + Object.keys(appState.hslVehicles).length;
+      const cBus = Object.keys(appState.busVehicles).length;
+      const cRoad = appState.roadVehicles.length;
+      const cCctv = appState.cctvStations.length;
+      const total = cFlight + cMarine + cRail + cBus + cRoad + cCctv;
+
+      document.getElementById('stat-main-value').textContent = total;
+      document.getElementById('stat-sec1-value').textContent = cFlight + cMarine;
+      document.getElementById('stat-sec2-value').textContent = cRail + cBus + cRoad;
+
+      document.getElementById('stat-breakdown-box').innerHTML = `
+        <div>✈️ <b>Airborne & Ground ADS-B:</b> ${cFlight}</div>
+        <div>🚢 <b>Maritime AIS Vessels:</b> ${cMarine}</div>
+        <div>🚆 <b>Rail, Metro & Tram:</b> ${cRail}</div>
+        <div>🚌 <b>Nationwide Buses (18+ Cities):</b> ${cBus}</div>
+        <div>🚜 <b>Road Maintenance Fleet:</b> ${cRoad}</div>
+        <div>📷 <b>Road Weather CCTV Stations:</b> ${cCctv}</div>
+      `;
+
+      if (historyChart) {
+        const h = appState.history[appState.layerMode] || appState.history.all;
+        historyChart.data.labels = h.times;
+        historyChart.data.datasets[0].data = h.counts;
+        historyChart.update();
+      }
+    }
+
+    function renderUI() {
+      updateLayerCounts();
+      if (appState.drawerTab === 'list') renderEntityList();
+      else if (appState.drawerTab === 'stats') renderAnalyticsTab();
+    }
+
+    // Globe & Camera Action Handlers
+    function flyToSector(key) {
+      const s = SECTORS[key] || SECTORS.finland;
+      if (!viewer) return;
+      if (appState.cockpitActive) exitCockpitView();
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(s.lon, s.lat, s.alt),
+        orientation: {
+          heading: Cesium.Math.toRadians(s.heading),
+          pitch: Cesium.Math.toRadians(s.pitch),
+          roll: 0
+        },
+        duration: 1.4
+      });
+      showToast(`SECTOR JUMP: ${s.label}`);
+    }
+
+    function resetGlobeHome() {
+      flyToSector('finland');
+    }
+
+    function toggleLeftDrawer() {
+      const d = document.getElementById('left-drawer');
+      d.classList.toggle('collapsed');
+    }
+
+    function toggleCameraTilt() {
+      if (!viewer) return;
+      appState.tilted = !appState.tilted;
+      document.getElementById('btn-tilt').classList.toggle('active', appState.tilted);
+      const carto = viewer.camera.positionCartographic;
+      const pitch = appState.tilted ? -38 : -85;
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, carto.height),
+        orientation: {
+          heading: viewer.camera.heading,
+          pitch: Cesium.Math.toRadians(pitch),
+          roll: 0
+        },
+        duration: 0.8
+      });
+    }
+
+    function toggleCameraOrbit() {
+      appState.orbitActive = !appState.orbitActive;
+      document.getElementById('btn-orbit').classList.toggle('active', appState.orbitActive);
+      document.getElementById('orbit-indicator').classList.toggle('active', appState.orbitActive);
+      showToast(appState.orbitActive ? 'ORBIT LOCK ENGAGED' : 'ORBIT LOCK RELEASED');
+    }
+
+    function toggleTacticalHud() {
+      appState.hudVisible = !appState.hudVisible;
+      document.getElementById('intel-hud').classList.toggle('active', appState.hudVisible);
+      document.getElementById('btn-hud').classList.toggle('active', appState.hudVisible);
+    }
+
+    function cycleDetectionMode() {
+      const order = ['DENSE', 'SPARSE', 'OFF'];
+      const next = order[(order.indexOf(appState.detectionMode) + 1) % order.length];
+      appState.detectionMode = next;
+      document.getElementById('detect-btn-label').textContent = `DETECT: ${next}`;
+      document.getElementById('btn-detect').classList.toggle('active', next !== 'OFF');
+      document.getElementById('hud-sensor-line1').textContent = `DETECTION: ${next}`;
+      showToast(`AI DETECTION OVERLAY: ${next}`);
+    }
+
+    function toggleScopeMask() {
+      appState.scopeMask = !appState.scopeMask;
+      document.getElementById('scope-mask').classList.toggle('active', appState.scopeMask);
+      document.getElementById('btn-scope').classList.toggle('active', appState.scopeMask);
+    }
+
+    async function handleLocationSearch(rawVal) {
+      const q = (rawVal || '').trim();
+      if (!q) return;
+      const lower = q.toLowerCase();
+      if (SECTORS[lower]) {
+        flyToSector(lower);
+        return;
+      }
+      const coordMatch = q.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+      if (coordMatch) {
+        const lat = parseFloat(coordMatch[1]), lon = parseFloat(coordMatch[2]);
+        viewer.camera.flyTo({
+          destination: Cesium.Cartesian3.fromDegrees(lon, lat, 18000),
+          orientation: { heading: 0, pitch: Cesium.Math.toRadians(-48), roll: 0 },
+          duration: 1.4
+        });
+        showToast(`JUMPED TO ${lat.toFixed(3)}, ${lon.toFixed(3)}`);
+        return;
+      }
+      // Nominatim keyless geocoder fallback
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`);
+        const data = await res.json();
+        if (data && data[0]) {
+          const lat = parseFloat(data[0].lat), lon = parseFloat(data[0].lon);
+          viewer.camera.flyTo({
+            destination: Cesium.Cartesian3.fromDegrees(lon, lat, 18000),
+            orientation: { heading: 0, pitch: Cesium.Math.toRadians(-48), roll: 0 },
+            duration: 1.4
+          });
+          showToast(`LOCATED: ${data[0].display_name.split(',')[0].toUpperCase()}`);
+        }
+      } catch (e) {}
+    }
+
+    function openPowerUpModal() {
+      document.getElementById('input-ion-token').value = localStorage.getItem('gev_ion_token') || '';
+      document.getElementById('input-dt-key').value = localStorage.getItem('digitransit_key') || '';
+      document.getElementById('powerup-modal').classList.add('active');
+    }
+
+    function closePowerUpModal() {
+      document.getElementById('powerup-modal').classList.remove('active');
+    }
+
+    function savePowerUpKeys() {
+      const ion = document.getElementById('input-ion-token').value.trim();
+      const dt = document.getElementById('input-dt-key').value.trim();
+      if (ion) localStorage.setItem('gev_ion_token', ion);
+      else localStorage.removeItem('gev_ion_token');
+      if (dt) localStorage.setItem('digitransit_key', dt);
+      else localStorage.removeItem('digitransit_key');
+      closePowerUpModal();
+      showToast('KEYS SAVED — RELOAD PAGE TO APPLY ION 3D TERRAIN');
+    }
+
+    function triggerAllRefresh() {
+      showToast('SYNCING ALL FINLAND LIVE FEEDS...');
+      fetchRailLocations();
+      fetchFoliBuses();
+      fetchRoadData();
+      fetchMarineLocations();
+      fetchFlightData();
+      fetchWeatherCameras();
+    }
+
+    // Search filter listener
+    document.getElementById('entity-search').addEventListener('input', (e) => {
+      appState.searchQuery = e.target.value.trim();
+      renderEntityList();
+    });
+
+    // Global Keyboard Shortcuts (matching God's Eye View)
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === '1') setVisualStyle('normal');
+      else if (e.key === '2') setVisualStyle('retro');
+      else if (e.key === '3') setVisualStyle('surveillance');
+      else if (e.key === '4') setVisualStyle('thermal');
+      else if (e.key === '5') setVisualStyle('anime');
+      else if (e.key === '6') setVisualStyle('noir');
+      else if (e.key.toLowerCase() === 'c') {
+        if (appState.cockpitActive) exitCockpitView();
+        else enterCockpitView();
+      }
+      else if (e.key.toLowerCase() === 'u') toggleTacticalHud();
+      else if (e.key.toLowerCase() === 'd') cycleDetectionMode();
+      else if (e.key.toLowerCase() === 'o') toggleCameraOrbit();
+      else if (e.key.toLowerCase() === 't') toggleCameraTilt();
+      else if (e.key.toLowerCase() === 'h') resetGlobeHome();
+      else if (e.key === 'Escape') clearSelectedTarget();
+    });
+
+    /* ═══════════════════════════════════════════════════════════════════════════
+       9. BOOTSTRAP GOD'S EYE VIEW FINLAND
+       ═══════════════════════════════════════════════════════════════════════════ */
+    async function bootstrap() {
+      initChart();
+      await initCesiumGlobe();
+
+      // Render pre-loaded flights immediately on the 3D globe
+      syncAllBillboards();
+      renderUI();
+
+      // Load Rail Tracks GeoJSON & Station/Vessel catalogs
+      loadRailInfrastructure();
+      await Promise.allSettled([
+        fetchRailMetadata(),
+        fetchMarineMetadata()
+      ]);
+
+      // Fetch all live Finnish telemetry feeds in parallel
+      await Promise.allSettled([
+        fetchRailLocations(),
+        fetchFoliBuses(),
+        fetchRoadData(),
+        fetchMarineLocations(),
+        fetchFlightData(),
+        fetchWeatherCameras()
+      ]);
+
+      // Connect real-time WebSocket MQTT streams for Helsinki (HSL) & 18+ Finnish cities + OnniBus schedule engine
+      updateOnniBusVehicles();
+      initHslMqtt();
+      initDigitransitMqtt();
+
+      // Periodic sync timers
+      setInterval(() => { updateOnniBusVehicles(); syncAllBillboards(); if (appState.drawerTab === 'list') renderEntityList(); }, 4000);
+      setInterval(fetchRailLocations, CONFIG.intervals.rail);
+      setInterval(fetchFoliBuses, CONFIG.intervals.bus);
+      setInterval(fetchRoadData, CONFIG.intervals.road);
+      setInterval(fetchMarineLocations, CONFIG.intervals.marine);
+      setInterval(fetchFlightData, CONFIG.intervals.flight);
+      setInterval(fetchWeatherCameras, CONFIG.intervals.cctv);
+
+      recordTelemetryHistory();
+      setInterval(recordTelemetryHistory, 15000);
+
+      showToast("GOD'S EYE VIEW // FINLAND 3D ONLINE");
+    }
+
+    window.addEventListener('DOMContentLoaded', bootstrap);
+  </script>
+</body>
+</html>
